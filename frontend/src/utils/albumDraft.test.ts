@@ -15,6 +15,7 @@ import {
   DRAFT_MOTIFS_UNASSESSED_TEXT,
   draftClosingTexts,
   draftCounts,
+  draftDaysDoneText,
   draftMotifText,
   draftOverviewText,
   draftSizeText,
@@ -315,6 +316,16 @@ describe('draftClosingTexts', () => {
 describe('draftOverviewText', () => {
   it('names days and events', () => {
     expect(draftOverviewText(3, 17)).toBe('3 Tage · 17 Events')
+  })
+})
+
+describe('draftDaysDoneText', () => {
+  it.each([
+    { done: 0, total: 4, expected: '0 / 4 · Tage erledigt' },
+    { done: 2, total: 4, expected: '2 / 4 · Tage erledigt' },
+    { done: 1, total: 1, expected: '1 / 1 · Tage erledigt' },
+  ])('nennt $done von $total als "$expected"', ({ done, total, expected }) => {
+    expect(draftDaysDoneText(done, total)).toBe(expected)
   })
 })
 

@@ -201,6 +201,17 @@ export function draftOverviewText(dayCount: number, eventCount: number): string 
   return `${dayCount} Tage · ${eventCount} Events`
 }
 
+/**
+ * „{done} / {total} · Tage erledigt" - die Kennzahl des Seitenkopfs.
+ *
+ * Kein Singular („Tag"): Dieselbe Entscheidung wie bei `draftOverviewText` („1 Tage"), eine
+ * zweite Wortform gäbe es sonst nur hier. `total` sind die dargestellten Tage, `done` die davon
+ * markierten - beide stammen aus demselben Render wie die Kästchen.
+ */
+export function draftDaysDoneText(done: number, total: number): string {
+  return `${done} / ${total} · Tage erledigt`
+}
+
 /** „1 Bild" / „N Bilder" - die Anzahl der Bilder eines Events im Entwurf. */
 export function formatDraftPhotoCount(count: number): string {
   return `${count} ${count === 1 ? 'Bild' : 'Bilder'}`

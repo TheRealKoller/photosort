@@ -31,6 +31,7 @@ vi.mock('../api/projects')
 vi.mock('../api/ratings')
 vi.mock('../api/motifs')
 vi.mock('../api/persons')
+vi.mock('../api/albumDraftDays')
 
 beforeEach(() => {
   resetAlbumDraftMocks()

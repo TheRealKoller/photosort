@@ -7,6 +7,7 @@ import { render } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { vi } from 'vitest'
 
+import * as albumDraftDaysApi from '../api/albumDraftDays'
 import * as motifsApi from '../api/motifs'
 import * as personsApi from '../api/persons'
 import * as photosApi from '../api/photos'
@@ -147,6 +148,7 @@ export function resetAlbumDraftMocks(): void {
   setToken(makeToken('daniel'))
   vi.mocked(photosApi.fetchPhotoImageBlobUrl).mockResolvedValue('blob:fake-url')
   vi.mocked(motifsApi.listMotifs).mockResolvedValue(MOTIF_SET)
+  vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({ collapsed: [], done: [] })
   vi.mocked(projectsApi.getProject).mockResolvedValue(projectOut())
   vi.mocked(personsApi.listPersons).mockResolvedValue([])
   vi.mocked(photosApi.listDraftAlternatives).mockResolvedValue({
