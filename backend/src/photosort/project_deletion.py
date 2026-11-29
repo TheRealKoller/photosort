@@ -34,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Delete
 
 from photosort.models import (
+    AlbumDraftCollapsedDay,
+    AlbumDraftDoneDay,
     ClassificationReview,
     ClassificationReviewCase,
     ClassificationReviewResult,
@@ -349,6 +351,18 @@ async def delete_projects(session: AsyncSession, project_ids: Sequence[int]) -> 
     await _run(
         "classification_reviews",
         delete(ClassificationReview).where(ClassificationReview.project_id.in_(project_ids)),
+    )
+    # Der Tagesstand des Album-Entwurfs beider Personen - zugeklappte und erledigte Kalendertage.
+    # Beide haengen zugleich an `users` - der Nutzer wird dabei NICHT mitgeloescht. VOR `projects`,
+    # deren Zeilen ihr Elternteil sind. Ohne diese Anweisungen ueberlebten die Tage eines
+    # geloeschten Projekts als personenbezogene Residuen.
+    await _run(
+        "album_draft_done_days",
+        delete(AlbumDraftDoneDay).where(AlbumDraftDoneDay.project_id.in_(project_ids)),
+    )
+    await _run(
+        "album_draft_collapsed_days",
+        delete(AlbumDraftCollapsedDay).where(AlbumDraftCollapsedDay.project_id.in_(project_ids)),
     )
     await _run("projects", delete(Project).where(Project.id.in_(project_ids)))
     return deleted

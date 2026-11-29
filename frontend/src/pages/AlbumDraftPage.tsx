@@ -28,10 +28,12 @@ import type { ObserverFactory } from '../hooks/useDraftPosition'
 import { useMotifsQuery } from '../hooks/useMotifs'
 import { usePersonFilter } from '../hooks/usePersonFilter'
 import { useDraftQuery } from '../hooks/usePhotos'
+import { useAlbumDraftDays } from '../hooks/useAlbumDraftDays'
 import { useModelChoiceQuery, useProjectQuery } from '../hooks/useProjects'
 import {
   draftClosingTexts,
   draftCounts,
+  draftDaysDoneText,
   draftMembership,
   draftMotifText,
   draftOverviewText,
@@ -41,6 +43,8 @@ import {
 import {
   DRAFT_CLOUD_CONSENT_TEXT,
   DRAFT_EMPTY_TEXT,
+  DRAFT_DAYS_NOT_SAVED_TEXT,
+  DRAFT_DAYS_NOT_SAVED_TITLE,
   DRAFT_EYE_DISABLED_TEXT,
   SETTINGS_LINK_LABEL,
 } from '../utils/albumDraftTexts'
@@ -86,6 +90,7 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
   const username = token ? decodeUsername(token) : null
   const query = useDraftQuery(id)
   const projectQuery = useProjectQuery(id)
+  const dayState = useAlbumDraftDays(id)
   const items = useMemo(() => query.data?.items ?? [], [query.data])
   const events = useMemo(() => query.data?.events ?? [], [query.data])
   const hasEvents = events.length > 0
@@ -101,7 +106,10 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
     modelChoiceQuery.data?.eye.unavailable_reasons.includes('eye_disabled') === true
   // Das Skeleton steht, solange EINE der drei Antworten aussteht - auch die der Modellwahl.
   const loading =
-    query.isLoading || projectQuery.isLoading || (needsModelChoice && modelChoiceQuery.isLoading)
+    query.isLoading ||
+    projectQuery.isLoading ||
+    dayState.isLoading ||
+    (needsModelChoice && modelChoiceQuery.isLoading)
 
   const [searchParams, setSearchParams] = useSearchParams()
   const { personsQuery, personIds, setPersonIds } = usePersonFilter(searchParams, setSearchParams)
@@ -124,8 +132,14 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
   const visibleAlbumIds = new Set(filterByPersons(albumItems, personIds).map((photo) => photo.id))
   const days = groupEventsByDay(events, items)
 
-  const [collapsedDayKeys, setCollapsedDayKeys] = useState<Set<string>>(new Set())
-  const layoutKey = `${days.map((day) => day.dayKey).join()}|${[...collapsedDayKeys].join()}`
+  const [collapsedDayKeys, setCollapsedDayKeys] = useState<Set<string> | null>(null)
+  const [doneDayKeys, setDoneDayKeys] = useState<Set<string> | null>(null)
+  const [daysWriteFailed, setDaysWriteFailed] = useState(false)
+  // Der erste Render nach der Antwort trägt bereits den gemerkten Zustand: Solange die lokalen
+  // Sätze `null` sind, kommen sie direkt aus der Antwort (kein Aufklapp-Blitz).
+  const collapsedKeys = collapsedDayKeys ?? new Set(dayState.days?.collapsed ?? [])
+  const doneKeys = doneDayKeys ?? new Set(dayState.days?.done ?? [])
+  const layoutKey = `${days.map((day) => day.dayKey).join()}|${[...collapsedKeys].join()}`
   const position = useDraftPosition(containerRef, barRef, layoutKey, createPositionObserver)
   const dayIndex = Math.max(
     0,
@@ -262,11 +276,39 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
       : smallerProposalText(items, target, query.data.eligible_candidate_count)
   const dayKeys = days.map((day) => day.dayKey)
 
+  const doneCount = days.filter((day) => doneKeys.has(day.dayKey)).length
+  const daysUnknown = dayState.isError || daysWriteFailed
+
+  /** Der Mengenersatz schickt die ganze Menge; ein Fehler setzt den Hinweis, nie einen Rückroll. */
+  function persistCollapsed(next: Set<string>): void {
+    void dayState.setCollapsedDays([...next]).catch(() => setDaysWriteFailed(true))
+  }
+
+  function handleToggleDay(dayKey: string): void {
+    const next = toggleDayCollapse(collapsedKeys, dayKey)
+    setCollapsedDayKeys(next)
+    persistCollapsed(next)
+  }
+
+  function handleToggleDone(dayKey: string): void {
+    const wasDone = doneKeys.has(dayKey)
+    const next = new Set(doneKeys)
+    if (wasDone) {
+      next.delete(dayKey)
+    } else {
+      next.add(dayKey)
+    }
+    setDoneDayKeys(next)
+    const write = wasDone ? dayState.unmarkDayDone(dayKey) : dayState.markDayDone(dayKey)
+    void write.catch(() => setDaysWriteFailed(true))
+  }
+
   return (
     <div ref={containerRef} className="flex flex-col gap-6">
       <AlbumDraftHeader
         headingRef={headingRef}
         overviewText={ready && hasEvents ? draftOverviewText(days.length, events.length) : null}
+        doneText={ready && hasEvents ? draftDaysDoneText(doneCount, days.length) : null}
         showEye={hasEyeStage}
       />
 
@@ -346,17 +388,29 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
         />
       )}
 
+      {ready && hasEvents && daysUnknown && (
+        <Alert variant="warning" title={DRAFT_DAYS_NOT_SAVED_TITLE}>
+          {DRAFT_DAYS_NOT_SAVED_TEXT}
+        </Alert>
+      )}
+
       {ready && hasEvents && (
         <AlbumDraftDayControls
-          onExpandAll={() => setCollapsedDayKeys(new Set())}
-          onCollapseAll={() => setCollapsedDayKeys(new Set(dayKeys))}
+          onExpandAll={() => {
+            setCollapsedDayKeys(new Set())
+            persistCollapsed(new Set())
+          }}
+          onCollapseAll={() => {
+            setCollapsedDayKeys(new Set(dayKeys))
+            persistCollapsed(new Set(dayKeys))
+          }}
         />
       )}
 
       {ready &&
         days.map((day) => {
           const panelId = `day-panel-${day.dayKey}`
-          const isCollapsed = collapsedDayKeys.has(day.dayKey)
+          const isCollapsed = collapsedKeys.has(day.dayKey)
           const dayCount = day.events.reduce(
             (sum, group) =>
               sum + albumItems.filter((photo) => photo.event?.id === group.event.id).length,
@@ -370,7 +424,9 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
               count={dayCount}
               firstEventPosition={day.events[0]?.event.position}
               panelId={panelId}
-              onToggle={() => setCollapsedDayKeys((prev) => toggleDayCollapse(prev, day.dayKey))}
+              onToggle={() => handleToggleDay(day.dayKey)}
+              done={doneKeys.has(day.dayKey)}
+              onToggleDone={() => handleToggleDone(day.dayKey)}
             >
               {day.events.map((group) => {
                 const eventId = group.event.id

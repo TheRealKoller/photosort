@@ -7,6 +7,7 @@ import { render } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { vi } from 'vitest'
 
+import * as albumDraftDaysApi from '../api/albumDraftDays'
 import * as motifsApi from '../api/motifs'
 import * as personsApi from '../api/persons'
 import * as photosApi from '../api/photos'
@@ -112,6 +113,7 @@ export function renderPage(
   draft: DraftInput | null,
   observer?: ObserverFactory,
   path = '/projects/1/album',
+  queryClient = makeQueryClient(),
 ) {
   if (draft !== null) {
     vi.mocked(photosApi.getAlbumDraft).mockResolvedValue({
@@ -119,7 +121,6 @@ export function renderPage(
       ...draft,
     })
   }
-  const queryClient = makeQueryClient()
   const wrapper = queryWrapper(queryClient)
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -147,6 +148,7 @@ export function resetAlbumDraftMocks(): void {
   setToken(makeToken('daniel'))
   vi.mocked(photosApi.fetchPhotoImageBlobUrl).mockResolvedValue('blob:fake-url')
   vi.mocked(motifsApi.listMotifs).mockResolvedValue(MOTIF_SET)
+  vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({ collapsed: [], done: [] })
   vi.mocked(projectsApi.getProject).mockResolvedValue(projectOut())
   vi.mocked(personsApi.listPersons).mockResolvedValue([])
   vi.mocked(photosApi.listDraftAlternatives).mockResolvedValue({

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select
@@ -22,7 +22,7 @@ from photosort.api.photos._conversion import (
     location_out,
 )
 from photosort.duplicates import has_open_suggestion
-from photosort.events import EventSpan, LocationEntry, event_for_time, infer_locations
+from photosort.events import EventSpan, LocationEntry, calendar_day, event_for_time, infer_locations
 from photosort.models import (
     CategoryMethod,
     CriterionScoringRun,
@@ -320,6 +320,27 @@ async def latest_successful_criterion_scoring_run_id(
             .limit(1)
         )
     ).scalar_one_or_none()
+
+
+async def album_draft_valid_days(session: AsyncSession, project_id: int) -> set[date]:
+    """Die gueltige Tagesmenge des Album-Entwurfs DIESES Projekts: die Kalendertage der Events
+    seines juengsten ERFOLGREICHEN `CriterionScoringRun`.
+
+    SICHERHEIT: Die Menge ist projektgebunden. Eine Abfrage ohne Projektpraedikat machte einen Tag
+    aus Projekt B in Projekt A schreibbar; die Tagesgrenze waere dann eine fremde.
+
+    Der Lauf wird ueber `latest_successful_criterion_scoring_run_id` aufgeloest - es gibt keine
+    zweite Lauf-Aufloesung neben `run_events`. Ohne erfolgreichen Lauf ist die Menge leer: Lesen
+    liefert dann nichts, jeder setzende Weg ist `422`."""
+    run_id = await latest_successful_criterion_scoring_run_id(session, project_id)
+    if run_id is None:
+        return set()
+    started = (
+        await session.execute(
+            select(Event.started_at).where(Event.criterion_scoring_run_id == run_id)
+        )
+    ).scalars()
+    return {calendar_day(moment) for moment in started}
 
 
 async def album_level_source(session: AsyncSession, project: Project) -> CategoryMethod:

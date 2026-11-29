@@ -4,6 +4,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/client'
+import * as albumDraftDaysApi from '../api/albumDraftDays'
 import * as personsApi from '../api/persons'
 import * as photosApi from '../api/photos'
 import * as projectsApi from '../api/projects'
@@ -31,6 +32,7 @@ vi.mock('../api/projects')
 vi.mock('../api/ratings')
 vi.mock('../api/motifs')
 vi.mock('../api/persons')
+vi.mock('../api/albumDraftDays')
 
 beforeEach(() => {
   resetAlbumDraftMocks()
@@ -254,5 +256,30 @@ describe('AlbumDraftPage: Zustände und Fremdtext', () => {
     const group = await screen.findByRole('group', { name: 'Personen' })
     expect(within(group).getByRole('button', { name: hostile })).toBeInTheDocument()
     expect(document.querySelector('img[src="x"]')).toBeNull()
+  })
+})
+
+describe('AlbumDraftPage: Tagesstand bleibt beim Personenfilter stehen', () => {
+  it('lässt Haken und Kennzahl unverändert und lädt den Tagesstand nicht neu (AK 8)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(personsApi.listPersons).mockResolvedValue([
+      { id: 1, name: 'Anna', reference_count: 2 },
+    ])
+    vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({
+      collapsed: [],
+      done: ['2026-07-20'],
+    })
+    renderPage(
+      { events: [EVENT_A, EVENT_B], items: [photo(1), photo(2, { event: EVENT_B })] },
+      noObserver,
+    )
+
+    await screen.findByText('1 / 2 · Tage erledigt')
+    await user.click(await screen.findByRole('button', { name: 'Anna' }))
+    await user.click(screen.getByRole('button', { name: 'Alle' }))
+
+    expect(screen.getByText('1 / 2 · Tage erledigt')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Tag erledigt: Montag 20.07.2026' })).toBeChecked()
+    expect(albumDraftDaysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
   })
 })

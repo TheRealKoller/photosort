@@ -628,3 +628,14 @@ describe('AlbumSelectionPage - die Großansicht', () => {
     expect(probe.location?.pathname).toBe('/stub')
   })
 })
+
+describe('AlbumSelectionPage - kein Tagesstand', () => {
+  it('trägt weder ein „Tag erledigt"-Kästchen noch die Kennzahl (AC 12)', async () => {
+    vi.mocked(albumSelectionApi.getAlbumSelection).mockResolvedValue(selection())
+    renderPage()
+
+    await screen.findByRole('button', { name: 'Unterschiede' })
+    expect(screen.queryAllByRole('checkbox', { name: /Tag erledigt/ })).toHaveLength(0)
+    expect(screen.queryByText(/Tage erledigt/)).toBeNull()
+  })
+})

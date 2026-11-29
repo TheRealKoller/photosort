@@ -32,3 +32,12 @@ export const DRAFT_EYE_DISABLED_TEXT =
 
 /** Titel des Hinweises nach einem Tausch („Gestrichen" kommt aus der Begriffsquelle). */
 export const EXCHANGED_TITLE = 'Getauscht'
+
+/**
+ * Der Hinweis „nicht dauerhaft gemerkt" (AC 11): Er steht, sobald der gespeicherte Tagesstand
+ * unbekannt ist oder ein Schreibweg scheitert, und bleibt für den Rest des Seitenbesuchs. Kein
+ * Wiederholknopf - ein gescheiterter Satz lässt sich nicht nachweislich nachholen.
+ */
+export const DRAFT_DAYS_NOT_SAVED_TITLE = 'Nicht dauerhaft gemerkt'
+export const DRAFT_DAYS_NOT_SAVED_TEXT =
+  'Der Tagesstand wird in dieser Sitzung nicht dauerhaft gemerkt.'

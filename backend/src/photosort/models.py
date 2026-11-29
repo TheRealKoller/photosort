@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import JSON as SQLJSON
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -1985,6 +1986,54 @@ class ProjectOverviewSeen(Base):
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", name="fk_project_overview_seen_project_id"), primary_key=True
     )
+
+
+class AlbumDraftCollapsedDay(Base):
+    """Diese Person hat diesen Kalendertag im Album-Entwurf dieses Projekts zugeklappt.
+
+    DIE ABWESENHEIT DER ZEILE HEISST "AUFGEKLAPPT". Es gibt keine weitere Spalte, auch keinen
+    Zeitstempel.
+
+    DER SCHLUESSEL IST DER KALENDERTAG, NICHT DER LAUF: `events` und `criterion_scoring_runs` sind
+    Lauf-Artefakte und werden bei jedem Lauf geloescht und neu geschrieben - ein Fremdschluessel
+    darauf naehme die Nutzeraussage ueber die Kaskade mit, obwohl der Tag fortbesteht.
+
+    Getrennt von `AlbumDraftDoneDay`, damit KEIN Schreibweg beide Zustaende beruehrt: Ein
+    Mengenersatz auf dieser Tabelle laesst die Markierungen unberuehrt. Der Zustand gehoert genau
+    EINER Person (zwei Personen mit demselben Tag sind keine Kollision) und hat genau einen
+    Lesepfad (`api/album_draft_days.py`, `user_id` allein aus dem Token); an `ProjectOut` steht er
+    bewusst nicht."""
+
+    __tablename__ = "album_draft_collapsed_days"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", name="fk_album_draft_collapsed_days_user_id"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", name="fk_album_draft_collapsed_days_project_id"),
+        primary_key=True,
+    )
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+
+
+class AlbumDraftDoneDay(Base):
+    """Diese Person hat diesen Kalendertag im Album-Entwurf dieses Projekts als erledigt markiert.
+
+    DIE ABWESENHEIT DER ZEILE HEISST "NICHT ERLEDIGT". Der Tag ist ein Kalendertag ohne
+    Fremdschluessel auf Events oder Laeufe (siehe `AlbumDraftCollapsedDay`).
+
+    Die Markierung ist KEIN Abschluss des Schritts "Kuratierung": Sie oeffnet und sperrt nichts und
+    aendert sich ausschliesslich durch die Person selbst."""
+
+    __tablename__ = "album_draft_done_days"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", name="fk_album_draft_done_days_user_id"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", name="fk_album_draft_done_days_project_id"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
 
 
 class QualityWeightEntry(Base):

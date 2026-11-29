@@ -740,6 +740,7 @@
       "seite": "Ansicht — Album-Entwurf",
       "produktdateien": [
         "src/pages/AlbumDraftPage.tsx",
+        "src/components/AlbumDraftDay.tsx",
         "src/components/CurationPhotoTile.tsx"
       ],
       "breiten": [
@@ -758,7 +759,8 @@
         "badge",
         "alert",
         "skeleton",
-        "input"
+        "input",
+        "checkbox"
       ],
       "luecken": [
         {

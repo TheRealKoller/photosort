@@ -40,6 +40,46 @@
         "title": "AlbumDecisionOut",
         "type": "object"
       },
+      "AlbumDraftDaysOut": {
+        "description": "Der gespeicherte Tagesstand der angemeldeten Person in diesem Projekt.\n\nAusdrueckliche Projektion auf zwei Datumslisten - nie die Serialisierung einer Modellzeile:\n`user_id`, `project_id` und ein Zeilen-Primaerschluessel kommen in keiner Antwort vor. Beide\nListen sind aufsteigend sortiert und tragen `YYYY-MM-DD`.",
+        "properties": {
+          "collapsed": {
+            "description": "Zugeklappte Kalendertage dieser Person, aufsteigend.",
+            "examples": [
+              [
+                "2026-07-20",
+                "2026-07-21"
+              ]
+            ],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Collapsed",
+            "type": "array"
+          },
+          "done": {
+            "description": "Als erledigt markierte Kalendertage dieser Person, aufsteigend.",
+            "examples": [
+              [
+                "2026-07-20"
+              ]
+            ],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collapsed",
+          "done"
+        ],
+        "title": "AlbumDraftDaysOut",
+        "type": "object"
+      },
       "AlbumDraftOut": {
         "description": "Der Album-Entwurf des anfragenden Nutzers samt Eventliste des letzten erfolgreichen Laufs.\n\n`events` sind ALLE Events dieses Laufs nach `position` (lueckenlos 1..m), auch die ohne Foto im\nEntwurf - daraus entstehen \"Event p von E\", Tage und Events im Kopf und das Hinzufuegen-Feld in\nleeren Events. `items` ist `Vorschlag ∪ eigene album_worthy ∪ (eigene rejected ∩ Rangzeile)`\nin `(events.position, taken_at, id)`; innerhalb der Antwort gilt ausnahmslos: im Album genau\ndann, wenn der eigene Status nicht `rejected` ist. Die Ansicht blendet Gestrichenes aus.\n\nKEIN `total` und keine Seitenweise, wie `AlbumSelectionOut`.",
         "properties": {
@@ -1059,6 +1099,32 @@
           "status"
         ],
         "title": "CloudVisionStatusOut",
+        "type": "object"
+      },
+      "CollapsedDaysIn": {
+        "additionalProperties": false,
+        "description": "Der vollstaendige Zuklapp-Zustand dieser Person als Mengenersatz.\n\nGenau ein Feld: Ein mitgeschicktes `user_id` ist `422` und nicht still unwirksam.",
+        "properties": {
+          "days": {
+            "description": "Alle Kalendertage, die zugeklappt sein sollen. Die leere Liste klappt alles auf. Jeder Tag muss zum aktuellen Entwurf gehören.",
+            "examples": [
+              [
+                "2026-07-20",
+                "2026-07-21"
+              ]
+            ],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "CollapsedDaysIn",
         "type": "object"
       },
       "CostByPurposeOut": {
@@ -6774,6 +6840,205 @@
         "summary": "Album Draft",
         "tags": [
           "photos"
+        ]
+      }
+    },
+    "/projects/{project_id}/album-draft/days": {
+      "get": {
+        "description": "Der gespeicherte Tagesstand der angemeldeten Person: zugeklappte und erledigte Tage.\n\nOhne Nebenwirkung: Lesen legt nie eine Zeile an (auch nicht fuer einen Tag ohne Eintrag). Der\nStand gilt je Person und Projekt; die Antwort enthaelt nur die eigenen Zeilen, auch fuer Tage,\ndie der aktuelle Entwurf nicht mehr zeigt.",
+        "operationId": "get_album_draft_days_projects__project_id__album_draft_days_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumDraftDaysOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Album Draft Days",
+        "tags": [
+          "album-draft-days"
+        ]
+      }
+    },
+    "/projects/{project_id}/album-draft/days/collapsed": {
+      "put": {
+        "description": "Ersetzt den Zuklapp-Zustand dieser Person vollstaendig durch die uebergebenen Tage.\n\nDuplikate werden zur Menge gefaltet. Ein Tag ausserhalb des aktuellen Entwurfs ergibt `422` und\nschreibt nichts. Nach einem `IntegrityError` ist `204` eine zu pruefende Behauptung: Der eigene\nIst-Stand wird gelesen, der Abgleich genau einmal wiederholt und erst nach dessen `commit` mit\n`204` geantwortet - ist der Stand danach ein anderer, folgt `409`.",
+        "operationId": "replace_collapsed_days_projects__project_id__album_draft_days_collapsed_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollapsedDaysIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace Collapsed Days",
+        "tags": [
+          "album-draft-days"
+        ]
+      }
+    },
+    "/projects/{project_id}/album-draft/days/done/{day}": {
+      "delete": {
+        "description": "Nimmt die Erledigt-Markierung eines Kalendertags zurueck - idempotent, nie `404`.\n\nGeloescht wird genau `(user_id, project_id, day)`; ein Tag ohne bestehende Zeile ist `204`. Der\nTag darf ausserhalb des aktuellen Entwurfs liegen: Es wird nur die eigene Zeile entfernt.",
+        "operationId": "unmark_done_day_projects__project_id__album_draft_days_done__day__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Day",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unmark Done Day",
+        "tags": [
+          "album-draft-days"
+        ]
+      },
+      "put": {
+        "description": "Markiert einen Kalendertag als erledigt - idempotent, nie `500`.\n\nEin Tag ausserhalb des aktuellen Entwurfs ergibt `422` und schreibt nichts. Zwischen Pruefung\nund Einfuegen kann ein zweiter Tab derselben Person dieselbe Zeile oder eine Projektloeschung\ndas Projekt wegnehmen; beides endet im `IntegrityError` des `commit`. Gefangen wird nur dieser:\n`rollback`, dann erneute Projektpruefung - `404`, wenn das Projekt fort ist, sonst `204`, weil\ndie Zeile dann bereits steht.",
+        "operationId": "mark_done_day_projects__project_id__album_draft_days_done__day__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Day",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Done Day",
+        "tags": [
+          "album-draft-days"
         ]
       }
     },

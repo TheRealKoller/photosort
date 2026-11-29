@@ -117,6 +117,7 @@ export type AlbumSuitabilityOut = components['schemas']['AlbumSuitabilityOut']
 export type PhotoListOut = components['schemas']['PhotoListOut']
 export type DraftAlternativesOut = components['schemas']['DraftAlternativesOut']
 export type AlbumDraftOut = components['schemas']['AlbumDraftOut']
+export type AlbumDraftDaysOut = components['schemas']['AlbumDraftDaysOut']
 
 export type ProjectStatsStorage = components['schemas']['StorageOut']
 export type ProjectStatsMotifEntry = components['schemas']['MotifEntryOut']

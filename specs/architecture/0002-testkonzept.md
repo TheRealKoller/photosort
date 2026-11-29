@@ -1,7 +1,7 @@
 # Testkonzept
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
-**Letzte Aktualisierung:** 2026-11-26 (Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md) — ein eingechecktes Vertragsartefakt `backend/openapi.json` und die daraus erzeugten Typen, drei Prüfstufen mit je eigenem Nachführschritt; davor 2026-11-23: Spec [`0650`](../features/0650-ci-unter-fuenf-minuten.md) — Backend und e2e laufen je in Shards, der geforderte Aggregator bewertet die Vereinigung, der Image-Cache wird nur hinter dem Fork-Ausschluss geschrieben; ältere Einträge stehen in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-11-29 (Story [`#659`](https://github.com/TheRealKoller/photosort/issues/659) — der Tagesstand je Person hängt am Kalendertag: fünf Festlegungen zu Tagesschlüssel, Mengenersatz und idempotentem Einzelweg; davor 2026-11-26: Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md) — ein eingechecktes Vertragsartefakt `backend/openapi.json` und die daraus erzeugten Typen, drei Prüfstufen mit je eigenem Nachführschritt; ältere Einträge stehen in der Git-Historie.)
 **Nachtrag 2026-11-16 (Spec [`0652`](../features/0652-pruefungen-pruefen-die-wirkung.md), ADR [`0148`](../decisions/0148-der-rote-waechtertest-traegt-eine-aussage-oder-eine-form.md)):** Die Repo-Wächter tragen drei Prüfklassen statt einer Formprüfung je Schreibweise; ein Verletzungsbeleg je Invariante und eine maschinelle Bilanz ersetzen die Negativtests (siehe Abschnitt „Repo-Konfiguration & Dokumentation").
 **Nachtrag 2026-11-23 (Spec [`0650`](../features/0650-ci-unter-fuenf-minuten.md), ADR [`0151`](../decisions/0151-ci-unter-fuenf-minuten-shards-mit-einem-aggregator.md)):** Backend und e2e laufen je in Shards; der geforderte Kontext ist der Aggregator, der `needs` auf alle Shards hält, `if: always()` trägt und die Vereinigung bewertet. Die Testmenge bleibt quelltextgleich, die Coverage-Schwelle gilt auf der Vereinigung, und die blockierende Reichweite ist selbst eine Invariante (siehe „Repo-Konfiguration & Dokumentation“).
 **Nachtrag 2026-11-26 (Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md), ADR [`0153`](../decisions/0153-typen-aus-der-schnittstellenbeschreibung.md)):** Der API-Vertrag wird als erzeugtes, eingechecktes Artefakt geführt und in drei Stufen geprüft (geparste Strukturen gegen `create_app().openapi()`, `api:check` in `typecheck`, `tsc` an der Aufrufstelle); die Meldung jeder Stufe nennt ihren Nachführschritt, und der Wächter `test_frontend_typen.py` prüft die erzeugten Typen statt der Handschrift (siehe „Vertragsartefakt und Nachführkette").
@@ -3005,6 +3005,41 @@ Herkunftsmodul.
    erwartet wird der leere Fund. Eine zweite Assertion hält fest, dass über 100 Dateien geprüft
    wurden und dass die Wächterdatei selbst im Messbereich liegt — sonst wäre ein kaputter Walker
    still grün.
+
+## Tagesstand je Person: Kalendertag als Schlüssel, Mengenersatz neben idempotentem Einzelweg (`api/album_draft_days.py`/`hooks/useAlbumDraftDays.ts`) — neu für ADR [`0155`](../decisions/0155-tagesstand-des-album-entwurfs-am-kalendertag.md) / Spec [`0659`](../features/0659-tagesfortschritt-im-album-entwurf.md)
+
+Erster Zustand des Projekts, dessen Schlüssel ein Kalendertag ist und der bewusst an kein
+Lauf-Artefakt hängt. Fünf Festlegungen, die für jeden künftigen tages- oder zeitraumbezogenen
+Merker gelten:
+
+1. **Die Tagesableitung wird an der Grenze geprüft, nicht am Beispiel.** `events.py::calendar_day`
+   liefert für `23:59:59` den alten und für `00:00:00` den neuen Tag; `str(...)` ist exakt der
+   `YYYY-MM-DD`-Schlüssel, den `utils/timeOfDay.ts::dayKeyOf` im Frontend slict. Der Unit-Test
+   hält beide Grenzen und die String-Form fest — die Übereinstimmung der zwei Sprachen ist eine
+   Zusage, keine Zufälligkeit.
+2. **Ein neuer Lauf darf die Zeilen nicht mitnehmen; der Test baut ihn nach.** Zweiten
+   erfolgreichen Lauf samt Events anlegen, die Events des ersten löschen, danach lesen: die
+   Markierung steht weiter. Der Fall prüft die ABWESENHEIT eines Fremdschlüssels auf `events` /
+   `criterion_scoring_runs`, nicht nur den Lesepfad.
+3. **Die gültige Tagesmenge ist Schreibvorbedingung, kein Lesefilter.** Sie kommt aus dem
+   jüngsten ERFOLGREICHEN Lauf; ein späterer fehlgeschlagener verschiebt sie nicht. Ein setzender
+   Aufruf mit einem Tag außerhalb endet `422` und schreibt NICHTS — auch die gültigen Tage des
+   Aufrufs nicht (Atomarität, eigener Fall mit `[gültig, ungültig]`). `DELETE` gilt für jeden Tag
+   und ist idempotent.
+4. **Mengenersatz und Einzelweg bleiben getrennt und werden getrennt geprüft.** Der
+   Zuklapp-Zustand ist ein Ersatz über die aktuelle Tagesmenge (Zeilen ruhender Tage außerhalb
+   bleiben unberührt), die Markierung ein idempotentes `PUT`/`DELETE` je Tag. Ein Test markiert
+   von zwei Clients derselben Person zwei verschiedene Tage und erwartet beide Zeilen — der
+   Ersatzweg darf die Markierung nie überschreiben.
+5. **Serverzeilen sind nicht die Anzeige.** Die Oberfläche schneidet sie gegen die dargestellten
+   Tage; eine Zeile für einen verschwundenen Tag ist wirkungslos und zählt im Kopf weder im
+   Zähler noch im Nenner. Der Seitentest liefert dafür bewusst eine `done`-Zeile für einen Tag,
+   den der Entwurf nicht zeigt.
+
+**Grenze:** Der E2E-Seed führt genau einen Entwurfstag (acht Fotos, 17 Minuten Abstand). Der echte
+Reload ist dort für Setzen/Entfernen und Zuklappen belegt; „genau die zuletzt zugeklappten" über
+mehrere Tage trägt allein der Seitentest mit synthetischen Tagen. Ein zweiter Seed-Tag wäre eine
+Änderung am Demo-Bestand, nicht an diesem Merker.
 
 ## Was bewusst nicht getestet wird
 
