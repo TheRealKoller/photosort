@@ -6,6 +6,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { makeQueryClient } from '../test/render'
 import * as albumDraftDaysApi from '../api/albumDraftDays'
 import type { EventOut } from '../api/types'
 import { DRAFT_EMPTY_TEXT } from '../utils/albumDraftTexts'
@@ -96,6 +97,27 @@ describe('AlbumDraftPage: Tagesstand', () => {
     expect(checkbox('Montag 20.07.2026')).toBeChecked()
     expect(collapseButton('Montag 20.07.2026')).toHaveTextContent(' · erledigt')
     expect(document.getElementById(`day-panel-${DAY_22}`)).not.toBeNull()
+  })
+
+  it('behält den gesetzten Stand beim Verlassen und Zurückkehren', async () => {
+    const user = userEvent.setup()
+    mockDays({ collapsed: [], done: [] })
+    vi.mocked(albumDraftDaysApi.markDayDone).mockResolvedValue(undefined)
+    vi.mocked(albumDraftDaysApi.setCollapsedDays).mockResolvedValue(undefined)
+    const queryClient = makeQueryClient()
+    const first = renderPage(draft(), noObserver, '/projects/1/album', queryClient)
+    await screen.findByText('0 / 3 · Tage erledigt')
+
+    await user.click(checkbox('Montag 20.07.2026'))
+    await user.click(collapseButton('Montag 20.07.2026'))
+    first.unmount()
+
+    renderPage(draft(), noObserver, '/projects/1/album', queryClient)
+
+    expect(await screen.findByText('1 / 3 · Tage erledigt')).toBeInTheDocument()
+    expect(checkbox('Montag 20.07.2026')).toBeChecked()
+    expect(collapseButton('Montag 20.07.2026')).toHaveAttribute('aria-expanded', 'false')
+    expect(albumDraftDaysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
   })
 
   it('zeigt während des Ladens keine Tage und danach sofort den gemerkten Zustand', async () => {

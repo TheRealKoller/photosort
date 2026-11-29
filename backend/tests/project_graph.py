@@ -240,9 +240,8 @@ async def build_project_graph(
                 favorite=True,
             ),
             ProjectOverviewSeen(user_id=user.id, project_id=project.id),
-            # specs/features/0659-tagesfortschritt-im-album-entwurf.md: je eine Zeile in beiden
-            # Tagestabellen - der Verhaltenstest der Projektloeschung zaehlt Zeilen und bestuende
-            # mit null Zeilen stillschweigend.
+            # Je eine Zeile in beiden Tagestabellen - der Verhaltenstest der Projektloeschung
+            # zaehlt Zeilen und bestuende mit null Zeilen stillschweigend.
             AlbumDraftCollapsedDay(user_id=user.id, project_id=project.id, day=now.date()),
             AlbumDraftDoneDay(user_id=user.id, project_id=project.id, day=now.date()),
             PhotoScore(photo_id=photo.id, sharpness=0.8, exposure=0.5, computed_at=now),

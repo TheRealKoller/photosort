@@ -1,6 +1,5 @@
 /**
- * Rücksetzung des EIGENEN Tagesstands im Album-Entwurf eines Demo-Projekts
- * (specs/features/0659-tagesfortschritt-im-album-entwurf.md).
+ * Rücksetzung des EIGENEN Tagesstands im Album-Entwurf eines Demo-Projekts.
  *
  * Alle Specs teilen sich EINEN geseedeten Datenbestand (`workers: 1`). Ein Spec, der schreibt, muss
  * ihn deshalb in seinem `finally` zurückgeben. Zurückgesetzt wird über die API, nicht über die

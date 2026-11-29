@@ -65,6 +65,59 @@ describe('useAlbumDraftDays', () => {
     expect(daysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
   })
 
+  it('schreibt jeden erfolgreichen Schreibweg in den Abfrage-Cache', async () => {
+    const { result, queryClient } = await mounted(7)
+    vi.mocked(daysApi.setCollapsedDays).mockResolvedValue(undefined)
+    vi.mocked(daysApi.markDayDone).mockResolvedValue(undefined)
+    vi.mocked(daysApi.unmarkDayDone).mockResolvedValue(undefined)
+    const key = albumDraftDaysQueryKey(7)
+
+    await act(async () => {
+      await result.current.setCollapsedDays(['2026-07-22', '2026-07-20'])
+    })
+    expect(queryClient.getQueryData(key)).toEqual({
+      collapsed: ['2026-07-20', '2026-07-22'],
+      done: ['2026-07-20'],
+    })
+
+    await act(async () => {
+      await result.current.markDayDone('2026-07-21')
+    })
+    expect(queryClient.getQueryData(key)).toEqual({
+      collapsed: ['2026-07-20', '2026-07-22'],
+      done: ['2026-07-20', '2026-07-21'],
+    })
+
+    await act(async () => {
+      await result.current.unmarkDayDone('2026-07-20')
+    })
+    expect(queryClient.getQueryData(key)).toEqual({
+      collapsed: ['2026-07-20', '2026-07-22'],
+      done: ['2026-07-21'],
+    })
+  })
+
+  it('liefert einem zweiten Mount den geschriebenen Stand ohne neuen Leseaufruf', async () => {
+    const { result, unmount, queryClient } = await mounted(7)
+    vi.mocked(daysApi.markDayDone).mockResolvedValue(undefined)
+    await act(async () => {
+      await result.current.markDayDone('2026-07-21')
+    })
+    unmount()
+
+    const second = renderHook(() => useAlbumDraftDays(7), {
+      wrapper: queryWrapper(queryClient),
+    })
+
+    await waitFor(() =>
+      expect(second.result.current.days).toEqual({
+        collapsed: ['2026-07-21'],
+        done: ['2026-07-20', '2026-07-21'],
+      }),
+    )
+    expect(daysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
+  })
+
   it('schreibt im gemeinsamen Scope in der Reihenfolge der Aufrufe', async () => {
     const { result } = await mounted(7)
     let release: () => void = () => {}

@@ -124,10 +124,9 @@ DOCUMENTED_ROUTES: tuple[tuple[str, str], ...] = (
     # verbindliche Reihenfolge Bindung vor Vorbedingung und das Gegenereignis.
     ("get", "/projects/{project_id}/album-draft"),
     ("post", "/projects/{project_id}/draft/exchange/undo"),
-    # specs/features/0659-tagesfortschritt-im-album-entwurf.md: die vier Tagesstand-Endpunkte.
-    # Ihre Beschreibungen tragen, was der Signatur nicht anzusehen ist - dass die Antwort nur die
-    # eigenen Tage enthaelt, dass nur DATEN zulaessig sind und dass der Mengenersatz die eigene
-    # Zugehoerigkeit vollstaendig ersetzt.
+    # Die vier Tagesstand-Endpunkte. Ihre Beschreibungen tragen, was der Signatur nicht anzusehen
+    # ist - dass die Antwort nur die eigenen Tage enthaelt, dass nur DATEN zulaessig sind und
+    # dass der Mengenersatz die eigene Zugehoerigkeit vollstaendig ersetzt.
     ("get", "/projects/{project_id}/album-draft/days"),
     ("put", "/projects/{project_id}/album-draft/days/collapsed"),
     ("put", "/projects/{project_id}/album-draft/days/done/{day}"),

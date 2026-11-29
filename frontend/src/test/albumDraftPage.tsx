@@ -113,6 +113,7 @@ export function renderPage(
   draft: DraftInput | null,
   observer?: ObserverFactory,
   path = '/projects/1/album',
+  queryClient = makeQueryClient(),
 ) {
   if (draft !== null) {
     vi.mocked(photosApi.getAlbumDraft).mockResolvedValue({
@@ -120,7 +121,6 @@ export function renderPage(
       ...draft,
     })
   }
-  const queryClient = makeQueryClient()
   const wrapper = queryWrapper(queryClient)
   return render(
     <MemoryRouter initialEntries={[path]}>

@@ -521,8 +521,11 @@ Verarbeitungs-Cache (Thumbnails).
     der Tagesstand des Album-Entwurfs je Person (ADR
     [`0155`](../specs/decisions/0155-tagesstand-des-album-entwurfs-am-kalendertag.md)). Der
     Aufklapp-Zustand wird als **Menge je Tag** ersetzt (ein Aufruf trägt „Alle zuklappen"/„Alle
-    aufklappen"), die Erledigt-Markierung **je Tag** gesetzt und entfernt; der Mengenersatz ist
-    idempotent, das Setzen und Entfernen einer Markierung ebenso, und alle drei antworten `204`.
+    aufklappen"), die Erledigt-Markierung **je Tag** gesetzt und entfernt. Antworten: der
+    Mengenersatz `204` nach vollzogenem Abgleich, `422` bei einem Tag außerhalb des Entwurfs und
+    `409`, wenn auch der geprüfte Wiederholungsversuch den eigenen Ist-Stand nicht herstellt;
+    `PUT`/`DELETE` der Markierung antworten `204` (idempotent), `PUT` zusätzlich `422` bei einem
+    Tag außerhalb des Entwurfs.
     `day` ist ein ISO-`DATE` (`YYYY-MM-DD`, genau die Form des Tagesschlüssels; alles andere
     `422`). **Was gilt:**
     Ein setzender Schreibweg gilt nur für einen Tag, den die Events des jüngsten erfolgreichen
