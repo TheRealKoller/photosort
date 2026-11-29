@@ -42,7 +42,7 @@ const TAP_TARGET_SIZE = 44
  * einer eigenen Zusicherung: ohne sie bestuende der Spec auch dann, wenn er - etwa nach einer
  * Umbenennung eines aria-Labels - gar kein Element mehr faende.
  */
-const EXPECTED_CONTROL_COUNT = 52
+const EXPECTED_CONTROL_COUNT = 54
 
 async function assertTappable(
   control: Locator,
@@ -187,6 +187,23 @@ test('Bedienelemente des heissen Pfads sind auf 44 x 44 px treffbar', async ({ p
   // Nachbarelement. Band, Panel und Gestrichen-Zeile entstehen erst durch einen Druck und werden
   // deshalb geoeffnet, bevor ihre Handgriffe gemessen werden.
   await page.goto(`/projects/${projectId}/album`)
+  // Spec 0659: Kästchen und Tages-Klapp-Knopf stehen mit 12 px Abstand nebeneinander. Geprueft
+  // wird die 44px-Zeile des Kästchens (das `<label>` traegt `min-h-11`; das 18px-Input allein
+  // spannt keine eigene Flaeche auf) und der Klapp-Knopf.
+  const dayRow = page
+    .locator('label')
+    .filter({ has: page.getByRole('checkbox', { name: /^Tag erledigt: / }) })
+    .first()
+  await assertTappable(dayRow, 'Tag erledigt (Tageskopf)')
+  checked.push('Tag erledigt des Tages')
+  const dayToggle = page
+    .locator('section')
+    .filter({ has: page.getByRole('checkbox', { name: /^Tag erledigt: / }) })
+    .first()
+    .getByRole('button')
+    .first()
+  await assertTappable(dayToggle, 'Tages-Klapp-Knopf')
+  checked.push('Tages-Klapp-Knopf')
   const strike = page.getByRole('button', { name: /^Streichen: / }).first()
   await expect(strike, 'erste Entwurfskachel').toBeVisible()
   await assertTappable(strike, 'Streichen (Entwurfskachel)')

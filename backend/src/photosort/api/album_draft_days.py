@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort.api.deps import get_current_user, get_session
-from photosort.api.photos._reads import album_draft_valid_days
+from photosort.api.photos import album_draft_valid_days
 from photosort.models import AlbumDraftCollapsedDay, AlbumDraftDoneDay, Project, User
 
 router = APIRouter(
@@ -103,7 +103,7 @@ def _require_days_within(valid: set[date], requested: set[date]) -> None:
         )
 
 
-async def _own_collapsed_days(session: AsyncSession, user_id: int, project_id: int) -> set[date]:
+async def own_collapsed_days(session: AsyncSession, user_id: int, project_id: int) -> set[date]:
     """Die zugeklappten Tage DIESER Person in diesem Projekt - ohne Nebenwirkung."""
     return set(
         (
@@ -163,7 +163,7 @@ async def get_album_draft_days(
     """
     user_id = current_user.id
     await _ensure_project(session, project_id)
-    collapsed = sorted(await _own_collapsed_days(session, user_id, project_id))
+    collapsed = sorted(await own_collapsed_days(session, user_id, project_id))
     done = sorted(
         (
             await session.execute(
@@ -197,7 +197,7 @@ async def replace_collapsed_days(
     requested = set(payload.days)
     _require_days_within(valid, requested)
 
-    existing = await _own_collapsed_days(session, user_id, project_id)
+    existing = await own_collapsed_days(session, user_id, project_id)
     try:
         await _replace_collapsed(session, user_id, project_id, existing, requested, valid)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -205,7 +205,7 @@ async def replace_collapsed_days(
         await session.rollback()
         await _ensure_project(session, project_id)
 
-    existing = await _own_collapsed_days(session, user_id, project_id)
+    existing = await own_collapsed_days(session, user_id, project_id)
     if existing == requested:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     try:
@@ -215,7 +215,7 @@ async def replace_collapsed_days(
         await session.rollback()
         await _ensure_project(session, project_id)
 
-    if await _own_collapsed_days(session, user_id, project_id) == requested:
+    if await own_collapsed_days(session, user_id, project_id) == requested:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_REPLACEMENT_FAILED)
 

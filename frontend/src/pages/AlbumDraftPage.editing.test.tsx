@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/client'
 import * as photosApi from '../api/photos'
+import * as albumDraftDaysApi from '../api/albumDraftDays'
 import * as projectsApi from '../api/projects'
 import * as ratingsApi from '../api/ratings'
 import { DRAFT_EMPTY_EVENT_TEXT } from '../components/DraftEventSection'
@@ -439,5 +440,27 @@ describe('AlbumDraftPage: Tauschen und Hinzufügen', () => {
     expect(within(tile).getByLabelText('Aufgenommen')).toBeInTheDocument()
     expect(screen.queryByText(DRAFT_EMPTY_EVENT_TEXT)).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('AlbumDraftPage: Tagesstand bleibt bei Streichen und Wiederaufnehmen stehen', () => {
+  it('lässt Haken und Kennzahl unverändert und lädt den Tagesstand nicht neu (AK 8)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({
+      collapsed: [],
+      done: ['2026-07-20'],
+    })
+    renderPage({ events: [EVENT_A], items: [photo(1)] }, noObserver)
+    await screen.findByText('1 / 1 · Tage erledigt')
+
+    vi.mocked(ratingsApi.setRating).mockResolvedValueOnce(written(1, 'rejected'))
+    await user.click(await screen.findByRole('button', { name: 'Streichen: 1.jpg' }))
+    await user.click(await screen.findByRole('button', { name: '1 gestrichen – anzeigen' }))
+    vi.mocked(ratingsApi.deleteRating).mockResolvedValueOnce(written(1, null))
+    await user.click(screen.getByRole('button', { name: 'Wieder aufnehmen: 1.jpg' }))
+
+    expect(screen.getByText('1 / 1 · Tage erledigt')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Tag erledigt: Montag 20.07.2026' })).toBeChecked()
+    expect(albumDraftDaysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
   })
 })

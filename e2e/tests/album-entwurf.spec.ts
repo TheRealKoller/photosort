@@ -14,6 +14,7 @@
 
 import type { Locator, Page } from '@playwright/test'
 
+import { readOwnDayState, restoreOwnDayState } from '../lib/albumDraftDays.ts'
 import { DEMO_PROJECTS, demoProjectId } from '../lib/demo.ts'
 import { readOwnDraftStates, restoreOwnDraftStates } from '../lib/draft.ts'
 import { expect, test } from '../lib/fixtures.ts'
@@ -155,5 +156,52 @@ test('Streichen haelt die Scrollposition, ueberlebt ein Neuladen und ist rueckga
     await expect(struckLine).toHaveText(struckText ?? '')
   } finally {
     await restoreOwnDraftStates(page, projectId, before)
+  }
+})
+
+test('Tagesstand ueberlebt ein echtes Neuladen', async ({ page }) => {
+  const projectId = await openDraft(page)
+  const before = await readOwnDayState(page, projectId)
+
+  try {
+    const section = page
+      .locator('section')
+      .filter({ has: page.getByRole('checkbox', { name: /^Tag erledigt: / }) })
+      .first()
+    const box = section.getByRole('checkbox', { name: /^Tag erledigt: / })
+    const toggle = section.getByRole('button').first()
+    await expect(box, 'Kästchen des ersten Tages').toBeVisible()
+
+    const wasDone = await box.isChecked()
+    const wasCollapsed = (await toggle.getAttribute('aria-expanded')) === 'false'
+
+    // `force`, weil die aufgespannte Trefferflaeche des `<label>` (44px, `tap-target`) den
+    // 18px-Kasten abdeckt: Playwrights Treffpunkt-Pruefung faende am Input das Label, nicht das
+    // Input. Die Treffbarkeit selbst sichert `tap-targets.spec.ts`; hier geht es um die Persistenz.
+    await box.check({ force: true })
+    await expect(box).toBeChecked({ checked: !wasDone })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', wasCollapsed ? 'true' : 'false')
+
+    const counter = page.getByText(/\d+ \/ \d+ · Tage erledigt/)
+    const counterText = await counter.textContent()
+
+    await page.reload()
+    await expect(counterLine(page), 'Entwurf nach dem Neuladen').toBeVisible()
+    await expect(page.getByText(counterText ?? '')).toBeVisible()
+
+    const reloaded = page
+      .locator('section')
+      .filter({ has: page.getByRole('checkbox', { name: /^Tag erledigt: / }) })
+      .first()
+    await expect(reloaded.getByRole('checkbox', { name: /^Tag erledigt: / })).toBeChecked({
+      checked: !wasDone,
+    })
+    await expect(reloaded.getByRole('button').first()).toHaveAttribute(
+      'aria-expanded',
+      wasCollapsed ? 'true' : 'false',
+    )
+  } finally {
+    await restoreOwnDayState(page, projectId, before)
   }
 })

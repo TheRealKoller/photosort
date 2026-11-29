@@ -371,7 +371,7 @@ async def test_a_replacement_with_one_invalid_day_writes_nothing(db_session: Asy
         )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == album_draft_days._DAY_OUTSIDE_DRAFT
+    assert response.json()["detail"] == "Dieser Tag gehört nicht zum aktuellen Album-Entwurf."
     assert _D3.isoformat() not in response.text
     assert await _rows(db_session, AlbumDraftCollapsedDay) == {(daniel.id, project.id, _D1)}
 
@@ -695,7 +695,7 @@ async def test_the_replacement_answers_409_when_the_retry_fails_too(
     daniel_id = daniel.id
     project_id = project.id
     calls = {"count": 0}
-    original = album_draft_days._own_collapsed_days
+    original = album_draft_days.own_collapsed_days
 
     async def _read_then_race(session: AsyncSession, user_id: int, project: int) -> set[date]:
         found = await original(session, user_id, project)
@@ -706,7 +706,7 @@ async def test_the_replacement_answers_409_when_the_retry_fails_too(
             await session.commit()
         return found
 
-    monkeypatch.setattr(album_draft_days, "_own_collapsed_days", _read_then_race)
+    monkeypatch.setattr(album_draft_days, "own_collapsed_days", _read_then_race)
     async with _client_for(daniel) as client:
         response = await client.put(
             _collapsed_url(project_id),
@@ -716,7 +716,7 @@ async def test_the_replacement_answers_409_when_the_retry_fails_too(
 
     assert calls["count"] == 3, "der Abgleich wurde nicht genau einmal wiederholt"
     assert response.status_code == 409
-    assert response.json()["detail"] == album_draft_days._REPLACEMENT_FAILED
+    assert response.json()["detail"] == "Der Tagesstand konnte nicht gespeichert werden."
     stored = await _rows(db_session, AlbumDraftCollapsedDay)
     assert stored == {(daniel_id, project_id, _D1), (daniel_id, project_id, _D2)}
 

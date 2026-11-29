@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
 import { ApiError } from '../api/client'
+import * as albumDraftDaysApi from '../api/albumDraftDays'
 import * as photosApi from '../api/photos'
 import * as ratingsApi from '../api/ratings'
 import type { EventOut, RatingWriteOut } from '../api/types'
@@ -528,5 +529,34 @@ describe('AlbumDraftPage: Fokus-Sonderfälle', () => {
       expect(screen.getByRole('button', { name: 'Wieder aufnehmen: 2.jpg' })).toHaveFocus(),
     )
     expect(document.activeElement).not.toBe(document.body)
+  })
+})
+
+describe('AlbumDraftPage: Tagesstand bleibt beim Tausch stehen', () => {
+  it('lässt Haken und Kennzahl unverändert und lädt den Tagesstand nicht neu (AK 8)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({
+      collapsed: [],
+      done: ['2026-07-20'],
+    })
+    vi.mocked(photosApi.listDraftAlternatives).mockResolvedValue({
+      items: [photo(5, { ranking: ranking(false) })],
+      total: 1,
+      ...NO_POSITION,
+    })
+    vi.mocked(photosApi.exchangeDraftPhoto).mockResolvedValueOnce({
+      taken: written(5, 'album_worthy'),
+      struck: written(1, 'rejected'),
+    })
+    renderPage({ events: [EVENT_A], items: [photo(1), photo(2)] }, noObserver)
+    await screen.findByText('1 / 1 · Tage erledigt')
+
+    await user.click(await screen.findByRole('button', { name: 'Alternativen: 1.jpg' }))
+    await user.click(await screen.findByRole('button', { name: 'Tauschen: 5.jpg' }))
+
+    expect(photosApi.exchangeDraftPhoto).toHaveBeenCalled()
+    expect(screen.getByText('1 / 1 · Tage erledigt')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Tag erledigt: Montag 20.07.2026' })).toBeChecked()
+    expect(albumDraftDaysApi.getAlbumDraftDays).toHaveBeenCalledTimes(1)
   })
 })

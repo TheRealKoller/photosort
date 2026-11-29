@@ -18,7 +18,7 @@ from photosort.api.photos import (
     duplicate_groups,
     image,
 )
-from photosort.api.photos._reads import MAX_QUERY_POSITION
+from photosort.api.photos._reads import MAX_QUERY_POSITION, album_draft_valid_days
 from photosort.api.photos.duplicate_groups import (
     DuplicateGroupOut,
     build_duplicate_group_out,
@@ -45,6 +45,7 @@ __all__ = [
     "DuplicateGroupOut",
     "MAX_QUERY_POSITION",
     "MotifCorrectionIn",
+    "album_draft_valid_days",
     "build_duplicate_group_out",
     "empty_duplicate_group_out",
     "router",
