@@ -342,8 +342,10 @@ Verarbeitungs-Cache (Thumbnails).
     [`0525`](../specs/features/0525-ausschuss-ein-schritt.md)**) — der Bestand des
     Ausschuss-Schritts: „offener Vorschlag" **und** „Entscheidungszeile" zusammen (ausdrücklich
     **nicht** `NOT ueberlebt`), je Eintrag der Grund
-    (`duplicate`/`low_quality`/`earlier_decision` — der dritte Grund genau dann, wenn
-    `suggested_status` und `duplicate_of` leer sind, aber eine Entscheidungszeile existiert), die
+    (`duplicate`/`low_quality`/`earlier_decision`, erste zutreffende Zeile: `duplicate` beim
+    Duplikat-Verlierer und beim allein von der Entscheidungszeile getragenen Gewinner **mit**
+    Anker, `low_quality` bei eigener Ablehnung des Laufs, `earlier_decision` bei
+    Entscheidungszeile ohne Gruppe), die
     **gespeicherte** Entscheidung, deren **Wirksamkeit** (`decision_effective`: `null` ohne Zeile,
     `false` fuer ein `keep` ohne Gruppe), den Gruppenanker und die Wirksamkeit des angebotenen
     „behalten" (`keep_possible` aus derselben Regel wie der Schreibweg — ausdrücklich nicht im
