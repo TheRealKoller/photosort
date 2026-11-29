@@ -57,17 +57,24 @@ from photosort.persons import load_effective_persons
 router = APIRouter()
 
 
-def _ausschuss_reason(photo: Photo) -> Literal["duplicate", "low_quality", "earlier_decision"]:
-    """Der Grund der Markierung im Ausschuss - `suggestion_reason` plus den dritten Fall.
+def _ausschuss_reason(
+    photo: Photo, group_anchor_photo_id: int | None
+) -> Literal["duplicate", "low_quality", "earlier_decision"]:
+    """Der Grund der Markierung im Ausschuss - es gilt die erste zutreffende Zeile.
 
-    `earlier_decision`: Der Lauf hat `suggested_status` UND `duplicate_of` zurueckgesetzt, die
-    Entscheidungszeile steht aber noch. Die Praesenzgrenze bleibt in `duplicates.py`
-    (`decision_without_suggestion_for`); ohne eigenen Wert stuende die Aufnahme als "geringe
-    Bildqualitaet" da, obwohl der Lauf sie gar nicht abgelehnt hat."""
+    Ein Duplikat-Verlierer und die eigene Schaerfe-Ablehnung des Laufs tragen ihren
+    `suggestion_reason`; die Ablehnung schlaegt damit die Gruppenzugehoerigkeit. Traegt allein
+    die Entscheidungszeile den Eintrag, entscheidet der Anker: gesetzt ist der Gewinner
+    gruppengebunden, leer traegt keine Gruppe mehr und der Grund bleibt `earlier_decision`.
+
+    `group_anchor_photo_id` ist der Anker DIESES Eintrags aus `representative_of` ueber der
+    projektbegrenzten Kantenliste, keine zweite Auskunft: Ein Blick auf rohes
+    `PhotoScore.duplicate_of` oder eine ungefilterte Rueckwaertssuche liesse ein fremdes Projekt
+    ueber den Grund mitreden und naennte eine Gruppe, die die Antwort nicht traegt."""
     score = photo.score
     assert score is not None
     if decision_without_suggestion_for(photo):
-        return "earlier_decision"
+        return "duplicate" if group_anchor_photo_id is not None else "earlier_decision"
     return suggestion_reason(score)
 
 
@@ -79,11 +86,11 @@ class AusschussPhotoEntryOut(BaseModel):
     `?photo=<id>` steht er fuer jede Bestandsaufnahme, auch fuer ein Gruppenmitglied.
 
     `reason` ist der GRUND der Markierung und kommt vom Server, nicht aus einer
-    TypeScript-Ableitung: `duplicate` genau dann, wenn `PhotoScore.duplicate_of IS NOT NULL`,
-    `earlier_decision`, wenn `suggested_status` UND `duplicate_of` leer sind, aber eine
-    Entscheidungszeile existiert, sonst `low_quality` (`_ausschuss_reason`, dieselbe Ableitung wie
-    `suggestion_reason`). Der Grund ist damit unterscheidbar, statt ein Sammelzustand zu sein;
-    `SuggestionOut.reason` bleibt zweiwertig.
+    TypeScript-Ableitung: `duplicate` fuer den Duplikat-Verlierer und fuer den allein von der
+    Entscheidungszeile getragenen Gewinner MIT Anker, `low_quality` fuer die eigene Ablehnung des
+    Laufs, `earlier_decision` fuer die Entscheidungszeile ohne Gruppe (`_ausschuss_reason`, das
+    denselben Anker liest wie `group_anchor_photo_id`). Der Grund ist damit unterscheidbar, statt
+    ein Sammelzustand zu sein; `SuggestionOut.reason` bleibt zweiwertig.
 
     `decision` ist der GESPEICHERTE Zeilenwert aus `photo_duplicate_decisions`, ausdruecklich NICHT
     `duplicates.py::effective_decision_for`: Die Uebersicht zeigt den
@@ -247,14 +254,16 @@ def _ausschuss_photo_entry_out(
     # nicht fehlen. Der Zweig steht trotzdem, weil `mypy --strict` sonst das `None` durchliesse.
     assert score is not None
     entscheidung = photo.duplicate_decision
+    # EINMAL aufgeloest und an Anker UND Grund gereicht: zwei Aufrufe koennten auseinanderfallen.
+    anchor = representative_of(photo.id, links)
     return AusschussPhotoEntryOut(
         kind="photo",
         photo=photo_out,
-        # SICHERHEIT: die vorhandene Ableitung plus den dritten Fall, nicht eine zweite
-        # Fassung davon.
-        reason=_ausschuss_reason(photo),
+        # SICHERHEIT: die vorhandene Ableitung plus den Gruppenfall, nicht eine zweite Fassung
+        # davon.
+        reason=_ausschuss_reason(photo, anchor),
         decision=None if entscheidung is None else entscheidung.decision,
-        group_anchor_photo_id=representative_of(photo.id, links),
+        group_anchor_photo_id=anchor,
         # SICHERHEIT, zwei Unabhaengige Aussagen: die Wirksamkeit des angebotenen "behalten"
         # und die der gespeicherten Zeile. Beide stammen aus `duplicates.py`, keine Ableitung im
         # Client (siehe `AusschussPhotoEntryOut`).

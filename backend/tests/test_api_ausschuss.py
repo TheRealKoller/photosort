@@ -492,6 +492,113 @@ async def test_a_stale_decision_without_a_suggestion_carries_earlier_decision(
     assert _entry(body, behalten.id)["decision_effective"] is False
 
 
+@pytest.mark.parametrize("decision", ["keep", "discard"])
+async def test_a_winner_carried_only_by_a_group_decision_carries_duplicate(
+    authenticated_api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    decision: str,
+) -> None:
+    """AK1/AK2/AK6: Der Gewinner ohne Vorschlag steht allein ueber die Gruppenentscheidung im
+    Bestand. Sein Grund ist "Duplikat" - derselbe Grund, den der Stapel der Uebersicht traegt und
+    den der Link "Duplikat-Gruppe vergleichen" in derselben Ansicht voraussetzt. Der Anker ist
+    der Repraesentant der Gruppe, `decision` der gespeicherte Zeilenwert."""
+    project = await _project(db_session)
+    gewinner = await _photo(db_session, project, "gewinner.jpg", seconds=0)
+    await _photo(
+        db_session,
+        project,
+        "verlierer.jpg",
+        seconds=1,
+        suggested_status=RatingStatus.REJECTED,
+        duplicate_of=gewinner.id,
+    )
+    await db_session.commit()
+
+    antwort = await authenticated_api_client.put(
+        f"/projects/{project.id}/duplicate-groups/{gewinner.id}/decision",
+        json={"decision": decision},
+    )
+    detail = (await authenticated_api_client.get(_url(project.id, photo_id=gewinner.id))).json()
+
+    assert antwort.status_code == 200
+    eintrag = _entry(detail, gewinner.id)
+    assert eintrag["reason"] == "duplicate"
+    assert eintrag["group_anchor_photo_id"] == gewinner.id
+    assert eintrag["decision"] == decision
+
+
+@pytest.mark.parametrize("decision", [None, "keep", "discard"])
+async def test_a_sharpness_rejected_winner_keeps_low_quality_whatever_the_decision(
+    authenticated_api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    decision: str | None,
+) -> None:
+    """AK3: Eine eigene Schaerfe-Ablehnung des Gewinners schlaegt seine Gruppenzugehoerigkeit -
+    unabhaengig davon, ob und wie fuer ihn oder seine Gruppe entschieden wurde. Wer hier
+    "Duplikat" zeigt, nennt ein scharfes Bild qualitativ schwach statt gruppengebunden."""
+    project = await _project(db_session)
+    gewinner = await _photo(
+        db_session,
+        project,
+        "gewinner.jpg",
+        seconds=0,
+        suggested_status=RatingStatus.REJECTED,
+    )
+    await _photo(
+        db_session,
+        project,
+        "verlierer.jpg",
+        seconds=1,
+        suggested_status=RatingStatus.REJECTED,
+        duplicate_of=gewinner.id,
+    )
+    await db_session.commit()
+
+    if decision is not None:
+        antwort = await authenticated_api_client.put(
+            f"/projects/{project.id}/duplicate-groups/{gewinner.id}/decision",
+            json={"decision": decision},
+        )
+        assert antwort.status_code == 200
+    detail = (await authenticated_api_client.get(_url(project.id, photo_id=gewinner.id))).json()
+
+    eintrag = _entry(detail, gewinner.id)
+    assert eintrag["reason"] == "low_quality"
+    assert eintrag["group_anchor_photo_id"] == gewinner.id
+
+
+async def test_a_foreign_pointer_never_turns_an_earlier_decision_into_a_duplicate(
+    authenticated_api_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """AK5/S3/S5: Zeigt nur ein Foto des anderen Projekts auf die eigene Aufnahme, gehoert sie
+    keiner Gruppe DIESES Projekts. Ein Grund "Duplikat" behauptete dann eine Zugehoerigkeit, die
+    die projektbegrenzte Kantenliste nicht traegt."""
+    home = await _project(db_session, "Costa Rica")
+    other = await _project(db_session, "Island")
+    eigenes = await _photo(
+        db_session,
+        home,
+        "eigenes.jpg",
+        seconds=0,
+        decision=DuplicateDecision.DISCARD,
+    )
+    await _photo(
+        db_session,
+        other,
+        "fremd.jpg",
+        seconds=1,
+        suggested_status=RatingStatus.REJECTED,
+        duplicate_of=eigenes.id,
+    )
+    await db_session.commit()
+
+    detail = (await authenticated_api_client.get(_url(home.id, photo_id=eigenes.id))).json()
+
+    eintrag = _entry(detail, eigenes.id)
+    assert eintrag["reason"] == "earlier_decision"
+    assert eintrag["group_anchor_photo_id"] is None
+
+
 async def test_a_vanished_group_leaves_the_entry_with_a_null_anchor(
     authenticated_api_client: httpx.AsyncClient, db_session: AsyncSession
 ) -> None:
