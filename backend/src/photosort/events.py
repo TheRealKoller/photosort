@@ -14,7 +14,7 @@ import math
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from typing import Protocol
 
@@ -203,6 +203,18 @@ class EffectiveLocation:
     lat: float
     lon: float
     inferred: bool
+
+
+def calendar_day(started_at: datetime) -> date:
+    """Der Kalendertag eines Events: das Datum seiner naiven lokalen Startzeit.
+
+    DIESELBE ZUSAGE WIE `utils/timeOfDay.ts::dayKeyOf` im Frontend (String-Slicing der ersten zehn
+    Zeichen) - eine Ableitung, zwei Aufrufer, nie zwei Regeln. `started_at` ist bereits
+    kamera-korrigiert; hier wird nichts mehr verschoben.
+
+    Der Tag ist bewusst NICHT die Event- oder Lauf-Id: Events sind Lauf-Artefakte und werden bei
+    jedem Lauf geloescht und neu geschrieben, waehrend der Tag fortbesteht."""
+    return started_at.date()
 
 
 def _measured(entry: LocationEntry) -> tuple[float, float] | None:

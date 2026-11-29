@@ -9,6 +9,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from photosort.api import (
     album_decisions,
+    album_draft_days,
     auth,
     cameras,
     classification_reviews,
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
         return HealthOut(status="ok")
 
     app.include_router(album_decisions.router)
+    app.include_router(album_draft_days.router)
     app.include_router(auth.router)
     app.include_router(cameras.router)
     app.include_router(classification_reviews.router)

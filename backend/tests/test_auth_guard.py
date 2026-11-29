@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort.api import (
     album_decisions,
+    album_draft_days,
     cameras,
     classification_reviews,
     duplicate_decisions,
@@ -188,6 +189,9 @@ def _protected_router_operations() -> list[tuple[str, str]]:
         # Der Merker "Ablaufuebersicht gesehen". `projects.router` deckt das gemeinsame Praefix
         # NICHT ab - gelaufen wird ueber Router, nicht ueber Pfade.
         project_overview.router,
+        # Spec 0659, S1: der Router des Tagesstands. Jeder der vier Endpunkte traegt zusaetzlich
+        # seinen eigenen, pfadbenannten 401-Fall in tests/test_api_album_draft_days.py.
+        album_draft_days.router,
         # S10 der Spec 0616: jeder der acht Endpunkte, auch die reinen Lesepfade. Die Praefix-
         # Ebene von `projects.router` deckt diesen Router NICHT ab, weil gelaufen wird ueber
         # Router, nicht ueber Pfade.
