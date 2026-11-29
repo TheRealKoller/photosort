@@ -1,13 +1,12 @@
 # Architektur-Übersicht
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
-**Letzte Aktualisierung:** 2026-11-26 (Spec 0654 — die Typen der Oberfläche entstehen aus
-`backend/openapi.json` über `openapi-typescript`, der Aufruf trägt seinen Endpunkt, und die sechs
-großen Seiten sind in Bausteine zerlegt; davor 2026-11-23: Spec 0650 — Backend und e2e laufen je in
-Shards, der geforderte Kontext ist der Aggregator mit `if: always()` und ausdrücklicher
-Ergebnisprüfung, der Image-Cache wird nur hinter dem Fork-Ausschluss geschrieben, und
-`backend/Dockerfile` trennt Fremdpakete, geprüfte Modell-Assets und Quellcode in eigene Schichten;
-ältere Einträge stehen in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-11-29 (Spec 0659 — der Album-Entwurf merkt sich zugeklappte und
+erledigte Kalendertage je Person; zwei Anwesenheitstabellen am Tagesschlüssel, ein eigener Router
+mit vier Operationen, keine Beteiligung von Schrittmodell, Endauswahl oder Export; davor 2026-11-26:
+Spec 0654 — die Typen der Oberfläche entstehen aus `backend/openapi.json` über
+`openapi-typescript`, der Aufruf trägt seinen Endpunkt, und die sechs großen Seiten sind in
+Bausteine zerlegt; ältere Einträge stehen in der Git-Historie.)
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil je Komponente und je Entität die
 Zusicherungen mitstehen, die aus dem Modell allein nicht ablesbar sind.
 
@@ -515,6 +514,29 @@ Verarbeitungs-Cache (Thumbnails).
     ein paralleler Aufruf derselben Person geschrieben), nie als `500`. Der Wert steht bewusst
     **nicht** an `ProjectOut`: `ProjectOut` ist nutzerunabhängig und wird gepollt, und ein Lesefehler
     des Merkers darf das Laden des Projekts nicht mitreißen.
+  - `GET /projects/{project_id}/album-draft/days`,
+    `PUT /projects/{project_id}/album-draft/days/collapsed`, `PUT`/`DELETE
+    /projects/{project_id}/album-draft/days/done/{day}` (neues Router-Modul
+    `api/album_draft_days.py`, Router-Level-Auth-Guard plus `get_current_user` für die `user_id`):
+    der Tagesstand des Album-Entwurfs je Person (ADR
+    [`0155`](../specs/decisions/0155-tagesstand-des-album-entwurfs-am-kalendertag.md)). Der
+    Aufklapp-Zustand wird als **Menge je Tag** ersetzt (ein Aufruf trägt „Alle zuklappen"/„Alle
+    aufklappen"), die Erledigt-Markierung **je Tag** gesetzt und entfernt; der Mengenersatz ist
+    idempotent, das Setzen und Entfernen einer Markierung ebenso, und alle drei antworten `204`.
+    `day` ist ein ISO-`DATE` (`YYYY-MM-DD`, genau die Form des Tagesschlüssels; alles andere
+    `422`). **Was gilt:**
+    Ein setzender Schreibweg gilt nur für einen Tag, den die Events des jüngsten erfolgreichen
+    Kriterien-Laufs tragen; ein anderer Tag endet mit `422` und schreibt nichts. Der Lesepfad
+    liefert alle Zeilen der Person, und die Oberfläche schneidet sie mit den Tagen des geladenen
+    Entwurfs — Markierungen für Tage, die dieser Entwurf nicht zeigt, bleiben wirkungslos, auch in
+    der Kopfzeile. Der Tag entsteht in der reinen Funktion `events.py::calendar_day(started_at)` —
+    dieselbe Ableitung trägt den Tagesschlüssel der Oberfläche. Ruhende Zeilen eines verschwundenen
+    Tages werden **nicht** gelöscht (kein Aufräumen im Lauf: ein Lauf oder Versatz hin und zurück
+    nähme die Markierung ohne Zutun der Person mit); taucht der Tag später wieder auf, gilt seine
+    Markierung wieder. Ein nebenläufiger `IntegrityError` wird gefangen und nach `rollback` samt
+    erneuter Projektprüfung beantwortet (`404` bei gelöschtem Projekt), nie als `500`; beide Wege
+    sind wiederholbar. Der Zustand steht bewusst weder an `ProjectOut` noch an `AlbumDraftOut` und
+    wird in keinem anderen Ablauf gelesen; die `user_id` kommt allein aus dem Token.
   - kein neuer Endpunkt, drei additive Antwortfelder. `CategoryCandidateOut.confidence: float |
     None` (`api/photos/`) — die Zahl folgt dem SCHLÜSSEL, nicht der `origin`-Kennzeichnung: ein
     lokal UND remote erkannter Schlüssel bleibt `origin="local"`, behält aber die Modellzahl; ein
@@ -1784,7 +1806,8 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
     `photo_local_motif_snapshot_strengths`, `photo_person_detections`,
     `photo_person_corrections`, `photo_album_suitability`, `photo_cloud_vision_errors`,
     `final_selection_decisions`, `feedback_events`, `place_lookups`, `landmark_names`,
-    `landmark_place_lookups`, `project_overview_seen`, `export_runs`, `export_photos`,
+    `landmark_place_lookups`, `project_overview_seen`, `album_draft_collapsed_days`,
+    `album_draft_done_days`, `export_runs`, `export_photos`,
     `classification_reviews`, `classification_review_sides`, `classification_review_results`,
     `classification_review_result_strengths`, `classification_review_cases`,
     `classification_review_verdicts`) sowie das
@@ -1876,6 +1899,19 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
   den angemeldeten Nutzer (`user_id` allein aus dem Token, nie aus der Anfrage); eine Zeile einer
   anderen Person verlässt den Server nie. Kein Schreibweg setzt sie zurück; sie verschwindet nur mit
   dem Projekt (`project_deletion.py`).
+- **AlbumDraftCollapsedDay / AlbumDraftDoneDay** *(Spec 0659, ADR
+  [`0155`](../specs/decisions/0155-tagesstand-des-album-entwurfs-am-kalendertag.md), `models.py`,
+  Tabellen `album_draft_collapsed_days` und `album_draft_done_days`)*: „diese Person hat diesen
+  Kalendertag im Album-Entwurf zugeklappt" bzw. „… als erledigt markiert" — je Primärschlüssel
+  `(user_id, project_id, day)`, beide Fremdschlüssel echt und benannt, `day` vom Typ SQL-`DATE`,
+  **keine weitere Spalte**. Die Anwesenheit der Zeile ist die ganze Aussage; ihre Abwesenheit heißt
+  „aufgeklappt" bzw. „nicht erledigt". `day` ist ein Kalendertag, **keine** Event- oder Lauf-Id —
+  Events werden bei jedem Lauf und jedem Versatz-Neuaufbau ersetzt, der Tag bleibt; es gibt keinen
+  Fremdschlüssel auf `events` oder `criterion_scoring_runs`. Gültig ist nur ein Tag, den die Events
+  des jüngsten erfolgreichen Kriterien-Laufs tragen; Zeilen eines verschwundenen Tages bleiben
+  ruhend stehen und werden von keinem Lauf gelöscht. Geschrieben und gelesen wird ausschließlich
+  für den angemeldeten Nutzer (`user_id` allein aus dem Token); eine Zeile einer anderen Person
+  verlässt den Server nie. Sie verschwindet nur mit dem Projekt (`project_deletion.py`).
 - **OpenCloud-Verbindung**: kein eigenes DB-Modell — eine einzige, instanzweite Verbindung,
   konfiguriert über
   `OPENCLOUD_BASE_URL`/`OPENCLOUD_USERNAME`/`OPENCLOUD_APP_TOKEN`/`OPENCLOUD_DRIVE_NAME` in `.env`.
