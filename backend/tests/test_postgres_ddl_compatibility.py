@@ -1657,3 +1657,36 @@ def test_the_album_level_source_downgrade_renders_for_postgres_too() -> None:
     ).upper()
 
     assert "DROP COLUMN ALBUM_LEVEL_SOURCE" in rendered
+
+
+# --- Migration `d5f455e276c7`: Tagesstand des Album-Entwurfs ------------------------------
+
+_ALBUM_DRAFT_DAYS_REVISION = "d5f455e276c7_album_entwurf_tagesstand.py"
+
+_ALBUM_DRAFT_DAYS_TABLES = ("album_draft_collapsed_days", "album_draft_done_days")
+
+
+@pytest.mark.parametrize("table", _ALBUM_DRAFT_DAYS_TABLES)
+def test_the_album_draft_days_table_renders_day_as_date_with_a_three_column_key(
+    table: str,
+) -> None:
+    """Der Kalendertag ist ein `DATE` - als String haette ihn SQLite klaglos angenommen, und der
+    Vergleich zweier Tage waere dann ein Textvergleich."""
+    statement = _create_table_statement(_render_postgres_ddl(_ALBUM_DRAFT_DAYS_REVISION), table)
+
+    assert "day DATE NOT NULL" in statement
+    assert "PRIMARY KEY (user_id, project_id, day)" in statement
+    assert f"CONSTRAINT fk_{table}_user_id FOREIGN KEY(user_id) REFERENCES users (id)" in statement
+    assert (
+        f"CONSTRAINT fk_{table}_project_id FOREIGN KEY(project_id) REFERENCES projects (id)"
+        in statement
+    )
+
+
+def test_the_album_draft_days_downgrade_renders_for_postgres_too() -> None:
+    rendered = " ".join(
+        _render_postgres_ddl(_ALBUM_DRAFT_DAYS_REVISION, direction="downgrade")
+    ).upper()
+
+    for table in _ALBUM_DRAFT_DAYS_TABLES:
+        assert f"DROP TABLE {table.upper()}" in rendered
