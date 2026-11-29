@@ -1,6 +1,6 @@
 # 0541 - Ausschuss-Detailansicht nennt beim Gewinner einer Duplikatgruppe den Grund „Duplikat“
 
-**Status:** Accepted
+**Status:** Implemented ([PR #676](https://github.com/TheRealKoller/photosort/pull/676))
 **Erstellt:** 2026-11-29
 **Bezug:** Issue [#541](https://github.com/TheRealKoller/photosort/issues/541)
 
