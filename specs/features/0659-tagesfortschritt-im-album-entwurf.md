@@ -1,6 +1,6 @@
 # 0659 - Album-Entwurf merkt sich zugeklappte und erledigte Tage je Person
 
-**Status:** Accepted
+**Status:** Implemented ([PR #674](https://github.com/TheRealKoller/photosort/pull/674))
 **Erstellt:** 2026-11-29
 **Bezug:** Issue [#659](https://github.com/TheRealKoller/photosort/issues/659)
 **Umfang:** über dem Richtwert von rund 200 Zeilen, weil das Dokument vier Konsultationsabschnitte
