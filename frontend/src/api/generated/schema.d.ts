@@ -619,6 +619,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/album-draft/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Album Draft Days
+         * @description Der gespeicherte Tagesstand der angemeldeten Person: zugeklappte und erledigte Tage.
+         *
+         *     Ohne Nebenwirkung: Lesen legt nie eine Zeile an (auch nicht fuer einen Tag ohne Eintrag). Der
+         *     Stand gilt je Person und Projekt; die Antwort enthaelt nur die eigenen Zeilen, auch fuer Tage,
+         *     die der aktuelle Entwurf nicht mehr zeigt.
+         */
+        get: operations["get_album_draft_days_projects__project_id__album_draft_days_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/album-draft/days/collapsed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Collapsed Days
+         * @description Ersetzt den Zuklapp-Zustand dieser Person vollstaendig durch die uebergebenen Tage.
+         *
+         *     Duplikate werden zur Menge gefaltet. Ein Tag ausserhalb des aktuellen Entwurfs ergibt `422` und
+         *     schreibt nichts. Nach einem `IntegrityError` ist `204` eine zu pruefende Behauptung: Der eigene
+         *     Ist-Stand wird gelesen, der Abgleich genau einmal wiederholt und erst nach dessen `commit` mit
+         *     `204` geantwortet - ist der Stand danach ein anderer, folgt `409`.
+         */
+        put: operations["replace_collapsed_days_projects__project_id__album_draft_days_collapsed_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/album-draft/days/done/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Done Day
+         * @description Markiert einen Kalendertag als erledigt - idempotent, nie `500`.
+         *
+         *     Ein Tag ausserhalb des aktuellen Entwurfs ergibt `422` und schreibt nichts. Zwischen Pruefung
+         *     und Einfuegen kann ein zweiter Tab derselben Person dieselbe Zeile oder eine Projektloeschung
+         *     das Projekt wegnehmen; beides endet im `IntegrityError` des `commit`. Gefangen wird nur dieser:
+         *     `rollback`, dann erneute Projektpruefung - `404`, wenn das Projekt fort ist, sonst `204`, weil
+         *     die Zeile dann bereits steht.
+         */
+        put: operations["mark_done_day_projects__project_id__album_draft_days_done__day__put"];
+        post?: never;
+        /**
+         * Unmark Done Day
+         * @description Nimmt die Erledigt-Markierung eines Kalendertags zurueck - idempotent, nie `404`.
+         *
+         *     Geloescht wird genau `(user_id, project_id, day)`; ein Tag ohne bestehende Zeile ist `204`. Der
+         *     Tag darf ausserhalb des aktuellen Entwurfs liegen: Es wird nur die eigene Zeile entfernt.
+         */
+        delete: operations["unmark_done_day_projects__project_id__album_draft_days_done__day__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/album-selection": {
         parameters: {
             query?: never;
@@ -1965,6 +2047,33 @@ export interface components {
             updated_at: string;
         };
         /**
+         * AlbumDraftDaysOut
+         * @description Der gespeicherte Tagesstand der angemeldeten Person in diesem Projekt.
+         *
+         *     Ausdrueckliche Projektion auf zwei Datumslisten - nie die Serialisierung einer Modellzeile:
+         *     `user_id`, `project_id` und ein Zeilen-Primaerschluessel kommen in keiner Antwort vor. Beide
+         *     Listen sind aufsteigend sortiert und tragen `YYYY-MM-DD`.
+         */
+        AlbumDraftDaysOut: {
+            /**
+             * Collapsed
+             * @description Zugeklappte Kalendertage dieser Person, aufsteigend.
+             * @example [
+             *       "2026-07-20",
+             *       "2026-07-21"
+             *     ]
+             */
+            collapsed: string[];
+            /**
+             * Done
+             * @description Als erledigt markierte Kalendertage dieser Person, aufsteigend.
+             * @example [
+             *       "2026-07-20"
+             *     ]
+             */
+            done: string[];
+        };
+        /**
          * AlbumDraftOut
          * @description Der Album-Entwurf des anfragenden Nutzers samt Eventliste des letzten erfolgreichen Laufs.
          *
@@ -2567,6 +2676,23 @@ export interface components {
             error_message?: string | null;
             phase: components["schemas"]["CloudVisionPhase"];
             status: components["schemas"]["CloudVisionStatus"];
+        };
+        /**
+         * CollapsedDaysIn
+         * @description Der vollstaendige Zuklapp-Zustand dieser Person als Mengenersatz.
+         *
+         *     Genau ein Feld: Ein mitgeschicktes `user_id` ist `422` und nicht still unwirksam.
+         */
+        CollapsedDaysIn: {
+            /**
+             * Days
+             * @description Alle Kalendertage, die zugeklappt sein sollen. Die leere Liste klappt alles auf. Jeder Tag muss zum aktuellen Entwurf gehören.
+             * @example [
+             *       "2026-07-20",
+             *       "2026-07-21"
+             *     ]
+             */
+            days: string[];
         };
         /**
          * CostByPurposeOut
@@ -5434,6 +5560,130 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AlbumDraftOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_album_draft_days_projects__project_id__album_draft_days_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumDraftDaysOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_collapsed_days_projects__project_id__album_draft_days_collapsed_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollapsedDaysIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_done_day_projects__project_id__album_draft_days_done__day__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unmark_done_day_projects__project_id__album_draft_days_done__day__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
