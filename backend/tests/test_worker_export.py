@@ -504,6 +504,10 @@ async def test_two_runs_create_two_distinct_folders(db_session: AsyncSession) ->
     await db_session.commit()
 
     first = await run_export(db_session, RecordingExportClient(), project)
+    first_rows = await _rows(db_session, first) if first is not None else {}
+    first_counters = (
+        (first.photo_count, first.exported_count, first.failed_count) if first is not None else None
+    )
     second = await run_export(db_session, RecordingExportClient(), project)
 
     assert first is not None and second is not None
@@ -511,6 +515,16 @@ async def test_two_runs_create_two_distinct_folders(db_session: AsyncSession) ->
     assert first.target_path is not None and second.target_path is not None
     assert first.target_path.startswith("PhotoSort-Export/Costa Rica ")
     assert second.target_path.startswith("PhotoSort-Export/Costa Rica ")
+    # W2: gleiche Auswahl und gleiche Zeit -> dieselbe geordnete Zielnamensliste; nur der
+    # Lauf-Ordner unterscheidet sich.
+    second_rows = await _rows(db_session, second)
+    assert [row.destination_path for row in first_rows.values()] == [
+        row.destination_path for row in second_rows.values()
+    ]
+    # A3: der zweite Lauf aendert keine Zeile, keinen Zaehler und keinen Status des ersten.
+    await db_session.refresh(first)
+    assert (first.photo_count, first.exported_count, first.failed_count) == first_counters
+    assert first.status == ExportRunStatus.SUCCESS
 
 
 async def test_the_snapshot_survives_a_source_change(db_session: AsyncSession) -> None:
