@@ -403,6 +403,23 @@ def _distance_to(span: EventSpan, taken_at: datetime) -> timedelta:
     return timedelta(0)
 
 
+def event_containing(spans: Iterable[EventSpan], taken_at: datetime) -> int | None:
+    """Das Event, dessen Spanne die Aufnahmezeit ENTHAELT - `None`, wenn keines sie enthaelt.
+
+    BEIDE GRENZEN SIND INKLUSIV: `started_at` und `ended_at` sind Aufnahmezeiten, keine Raender
+    eines halboffenen Intervalls. Bei Beruehrung (`ended_at(A) == started_at(B)`) und bei zwei
+    enthaltenden Spannen gewinnt das FRUEHERE Event - die Ordnung von `_span_order` traegt den
+    Tie-Break, die Reihenfolge der Eingabe wirkt sich nicht aus.
+
+    KEINE NAEHERUNG: Eine Zeit ausserhalb jeder Spanne ist `None`, auch wenn ein Event beliebig
+    nah liegt. Der Export baut darauf seine Tageszuordnung - ein Naeherungstreffer legte ein Foto
+    in den Ordner eines fremden Tages."""
+    for span in sorted(spans, key=_span_order):
+        if span.started_at <= taken_at <= span.ended_at:
+            return span.event_id
+    return None
+
+
 def event_for_time(spans: Iterable[EventSpan], taken_at: datetime) -> int | None:
     """Das Event, zu dem eine Aufnahmezeit gehoert - `None` ohne jede Spanne.
 
@@ -419,6 +436,9 @@ def event_for_time(spans: Iterable[EventSpan], taken_at: datetime) -> int | None
     ordered = sorted(spans, key=_span_order)
     if not ordered:
         return None
+    contained = event_containing(ordered, taken_at)
+    if contained is not None:
+        return contained
     # `min` liefert bei Gleichstand den ERSTEN Treffer der Eingabefolge - und die ist nach
     # `_span_order` sortiert. Der Tie-Break steht damit an genau einer Stelle.
     nearest = min(ordered, key=lambda span: _distance_to(span, taken_at))
