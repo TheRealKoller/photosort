@@ -1,6 +1,6 @@
 # 0601 - Export legt die Endauswahl chronologisch benannt in Tagesordnern ab
 
-**Status:** Accepted
+**Status:** Implemented ([PR #677](https://github.com/TheRealKoller/photosort/pull/677))
 **Erstellt:** 2026-11-30
 **Bezug:** Issue [#601](https://github.com/TheRealKoller/photosort/issues/601)
 **Umfang:** über dem Richtwert von rund 200 Zeilen, weil die Namensregel, der eingefrorene Plan
