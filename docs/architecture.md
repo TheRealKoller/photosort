@@ -1,12 +1,10 @@
 # Architektur-Übersicht
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
-**Letzte Aktualisierung:** 2026-11-29 (Spec 0659 — der Album-Entwurf merkt sich zugeklappte und
-erledigte Kalendertage je Person; zwei Anwesenheitstabellen am Tagesschlüssel, ein eigener Router
-mit vier Operationen, keine Beteiligung von Schrittmodell, Endauswahl oder Export; davor 2026-11-26:
-Spec 0654 — die Typen der Oberfläche entstehen aus `backend/openapi.json` über
-`openapi-typescript`, der Aufruf trägt seinen Endpunkt, und die sechs großen Seiten sind in
-Bausteine zerlegt; ältere Einträge stehen in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-11-30 (Spec 0601 — der Export legt die Endauswahl in Tagesordnern
+ab und benennt jedes Foto chronologisch; der Zielpfad je Foto steht vor der Übertragung fest und
+im Schnappschuss. Davor 2026-11-29: Spec 0659 — der Album-Entwurf merkt sich zugeklappte und
+erledigte Kalendertage je Person; ältere Einträge stehen in der Git-Historie.)
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil je Komponente und je Entität die
 Zusicherungen mitstehen, die aus dem Modell allein nicht ablesbar sind.
 
@@ -2808,13 +2806,23 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
   `exported_count`, `failed_count`, `error_message` — **kein `user_id`** (das Ergebnis gehört dem
   Projekt). `export_photos` ist der Mengen-Schnappschuss (Muster `CriterionScoringRun.rankings`):
   je exportiertem Foto eine Zeile mit `photo_id` (nullable, `ondelete="SET NULL"` — ein gelöschtes
-  Foto lässt den Schnappschuss stehen), `relative_path` (eingefroren, zugleich Zielpfad unter dem
-  Lauf-Ordner) und `error` (nullable, Einzelfehler je `COPY`). Die Übertragung läuft serverseitig
+  Foto lässt den Schnappschuss stehen), `relative_path` (eingefroren: der Quellpfad),
+  `destination_path` (der Zielpfad unter dem Lauf-Ordner, `JJJJ-MM-TT/Dateiname`),
+  `copied` (erst nach erfolgreichem `COPY` gesetzt) und `error` (nullable, Einzelfehler je `COPY`).
+  `destination_path` steht fest, bevor das erste `COPY` läuft, und wird danach nicht mehr
+  geschrieben — ein gescheitertes Foto lässt seine Nummer frei. Die Übertragung läuft serverseitig
   per WebDAV `COPY` (kein Re-Upload, kein `PUT`/`MOVE`); Ziel ist der Wurzelordner `PhotoSort-Export`
-  mit je Lauf einem Unterordner `<bereinigter Projektname> <Zeitstempel>`, der die
-  Quell-Unterordnerstruktur abbildet. Endpunkte: `GET /projects/{id}/export-preview` (Anzahl),
-  `POST /projects/{id}/export` (202), `GET /projects/{id}/exports/{run_id}` (Fehler je Foto), dazu
-  `ProjectOut.last_export_run`; Worker-Job `export_project` (arq, `max_tries=1`).
+  mit je Lauf einem Unterordner `<bereinigter Projektname> <Zeitstempel>`. Darin liegt je Tag mit
+  mindestens einem Foto ein Ordner `JJJJ-MM-TT` mit direkt darin liegenden Fotos, benannt
+  `<Tag>_<Nummer>[_<Event-Teil>]<Endung>` (Nummer je Tag ab 1, mindestens dreistellig, in der
+  Reihenfolge der korrigierten Aufnahmezeit). Der Tag ist der des Events, sonst der der Aufnahme;
+  Nummer und Name stehen im Schnappschuss und überdauern Änderungen an Events und Quelle. Der
+  Event-Teil ist der im Entwurf gezeigte Eventname, auf `[A-Za-z0-9-]` abgebildet; der Zielpfad
+  enthält deshalb ausschließlich `[A-Za-z0-9_.-]` und genau ein `/`. Endpunkte:
+  `GET /projects/{id}/export-preview` (Anzahl), `POST /projects/{id}/export` (202),
+  `GET /projects/{id}/exports` (die Läufe des Projekts, jüngster zuerst),
+  `GET /projects/{id}/exports/{run_id}` (jedes Foto mit Quell- und Zielpfad, `copied` und Fehler),
+  dazu `ProjectOut.last_export_run`; Worker-Job `export_project` (arq, `max_tries=1`).
 - **PhotoDuplicateDecision** *(Spec [`0374`](../specs/features/0374-duplikate-vergleichen.md), ADR
   [`decisions/0104-ausschuss-entscheidung-uebersteuert-den-automaten.md`](../specs/decisions/0104-ausschuss-entscheidung-uebersteuert-den-automaten.md),
   `models.py`, Tabelle `photo_duplicate_decisions`)*: die Entscheidung des **Projekts** darüber, ob

@@ -1,30 +1,32 @@
+import { useId, useState } from 'react'
+
 import { ApiError } from '../api/client'
 import { useCancelRequestFocus } from '../hooks/useCancelRequestFocus'
 import { useExport } from '../hooks/useExport'
 import { useCancelOperation } from '../hooks/useOperations'
 import { formatDateTime } from '../utils/formatStats'
+import {
+  EXPORT_ARCHIVE_TRIGGER,
+  EXPORT_CANCELLED_BEFORE_START_TEXT,
+  EXPORT_FOLDER_STAYS_TEXT,
+  EXPORT_HEADING,
+  failedPhotosTitle,
+  photoCountLabel,
+} from '../utils/exportTexts'
 import { CANCEL_TEXTS, cancelRequestedText, waitingText } from '../utils/operationTexts'
 import { QUEUED_TRIGGER_LABEL } from '../utils/stepActionTexts'
+import { ExportArchive } from './ExportArchive'
 import { OperationCancelButton } from './OperationCancelButton'
 import { RerunBlock } from './RerunBlock'
 import { Alert } from './ui/alert'
 import { Button } from './ui/button'
 import { Progress } from './ui/progress'
 
-/** Der Abbruch VOR dem ersten Foto hat keinen Zielpfad - und nichts zu benennen. */
-export const EXPORT_CANCELLED_BEFORE_START_TEXT =
-  'Export abgebrochen, bevor ein Foto kopiert wurde.'
-
-/**
- * Der dauerhafte Hinweis nach einem Abbruch: Der angelegte Ordner bleibt - PhotoSort raeumt ihn
- * nicht weg, und die Oberflaeche bietet deshalb kein „Verwerfen" an.
- */
-export const EXPORT_FOLDER_STAYS_TEXT =
-  'Der Ordner bleibt bestehen — PhotoSort löscht ihn nicht. Bei Bedarf in OpenCloud von Hand entfernen.'
+export { EXPORT_CANCELLED_BEFORE_START_TEXT, EXPORT_FOLDER_STAYS_TEXT }
 
 /**
  * Der Auslöser des Exports in der Ergebnissicht der Endauswahl: Anzahl vorher, Laufzustand
- * währenddessen, Bestätigung danach.
+ * währenddessen, Bestätigung danach, Archiv darunter.
  *
  * Kein haftender Balken, kein Bestätigungsdialog: Der Export ist nicht destruktiv und jederzeit
  * wiederholbar; die sichtbare Anzahl ist der Schutz. Der Auslöser bleibt im Lauf DEAKTIVIERT, nicht
@@ -34,6 +36,8 @@ export const EXPORT_FOLDER_STAYS_TEXT =
 export function ExportSection({ projectId }: { projectId: number }) {
   const { preview, trigger, lastRun, runDetail, awaiting, setAwaiting } = useExport(projectId)
   const cancelMutation = useCancelOperation(projectId)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const headingId = useId()
 
   const photoCount = preview.data?.photo_count ?? 0
   const isEmpty = preview.isSuccess && photoCount === 0
@@ -44,7 +48,8 @@ export function ExportSection({ projectId }: { projectId: number }) {
   const isCancelRequested = lastRun?.cancel_requested_at != null
   const isCancelled = runStatus === 'cancelled'
   const statusRef = useCancelRequestFocus<HTMLDivElement>(cancelMutation.data ?? null)
-  const failedPhotos = runDetail.data?.failed_photos ?? []
+  const photos = runDetail.data?.photos ?? []
+  const failedPhotos = photos.filter((photo) => photo.error !== null)
 
   const triggerError =
     trigger.isError && trigger.error instanceof ApiError ? trigger.error.detail : null
@@ -66,7 +71,10 @@ export function ExportSection({ projectId }: { projectId: number }) {
   }
 
   return (
-    <section className="flex flex-col items-start gap-3">
+    <section aria-labelledby={headingId} className="flex flex-col items-start gap-3">
+      <h2 id={headingId} className="text-lg font-bold text-text-h">
+        {EXPORT_HEADING}
+      </h2>
       <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3">
         <Button
           type="button"
@@ -82,7 +90,7 @@ export function ExportSection({ projectId }: { projectId: number }) {
         <p className="text-sm text-text">
           {isEmpty
             ? 'Die Endauswahl ist leer — es gibt nichts zu exportieren'
-            : `${photoCount} Fotos`}
+            : photoCountLabel(photoCount)}
         </p>
       </div>
 
@@ -137,13 +145,25 @@ export function ExportSection({ projectId }: { projectId: number }) {
             {formatDateTime(lastRun.finished_at ?? lastRun.started_at)})
           </p>
           {failedPhotos.length > 0 && (
-            <Alert variant="warning" title="Einige Fotos konnten nicht übertragen werden">
-              <ul className="list-disc pl-4">
-                {failedPhotos.map((failed) => (
-                  <li key={failed.relative_path}>{failed.relative_path}</li>
+            <div className="flex w-full flex-col items-start gap-2">
+              <Alert
+                variant="warning"
+                title={failedPhotosTitle(failedPhotos.length, photos.length)}
+              />
+              {/* Die Liste steht als GESCHWISTER unter der Meldung: das Alert-Kind liegt in einem
+                  <p>, ein <ul> darin wäre ungültiges Markup. */}
+              <ul className="flex w-full flex-col gap-2">
+                {failedPhotos.map((photo) => (
+                  <li key={photo.destination_path} className="flex flex-col gap-1">
+                    <p className="break-all font-mono text-sm text-text-h">
+                      {photo.destination_path}
+                    </p>
+                    <p className="break-all font-mono text-sm text-text">aus {photo.source_path}</p>
+                    <p className="break-all text-sm text-text">{photo.error}</p>
+                  </li>
                 ))}
               </ul>
-            </Alert>
+            </div>
           )}
           <RerunBlock
             rerun={{
@@ -175,6 +195,19 @@ export function ExportSection({ projectId }: { projectId: number }) {
           {CANCEL_TEXTS.failed}
         </Alert>
       )}
+
+      {/* Das Archiv ist das letzte Element des Export-Blocks - und haengt allein an
+          `last_export_run`, nicht am Zustand der Endauswahl. */}
+      {lastRun !== null && (
+        <Button type="button" variant="outline" size="sm" onClick={() => setArchiveOpen(true)}>
+          {EXPORT_ARCHIVE_TRIGGER}
+        </Button>
+      )}
+      <ExportArchive
+        projectId={projectId}
+        open={archiveOpen}
+        onClose={() => setArchiveOpen(false)}
+      />
     </section>
   )
 }

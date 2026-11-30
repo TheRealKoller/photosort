@@ -444,6 +444,26 @@ async def test_copy_sends_the_destination_header_and_copies_from_the_joined_sour
     assert seen["destination"] == dest
 
 
+async def test_copy_sends_overwrite_false() -> None:
+    """S4: Ohne `Overwrite: F` ersetzt das zweite `COPY` nach RFC 4918 das erste - ein Foto
+    fehlte im Album, ohne dass irgendwo ein Fehler stuende."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["overwrite"] = request.headers["overwrite"]
+        return httpx.Response(201)
+
+    client = _client(httpx.MockTransport(handler))
+
+    await client.copy(
+        WEBDAV_URL,
+        "CostaRica/img001.jpg",
+        join_remote_path(WEBDAV_URL, "PhotoSort-Export/x/img.jpg"),
+    )
+
+    assert seen["overwrite"] == "F"
+
+
 async def test_copy_raises_on_error_status() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(409)

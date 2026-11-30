@@ -26,7 +26,7 @@ export type CloudPhaseSummaryOut = components['schemas']['CloudPhaseSummaryOut']
 export type CriterionScoringRunSummary = components['schemas']['CriterionScoringRunSummary']
 
 export type ExportRunSummary = components['schemas']['ExportRunSummary']
-export type ExportPhotoErrorOut = components['schemas']['ExportPhotoErrorOut']
+export type ExportPhotoOut = components['schemas']['ExportPhotoOut']
 export type ExportRunDetailOut = components['schemas']['ExportRunDetailOut']
 export type ExportPreviewOut = components['schemas']['ExportPreviewOut']
 

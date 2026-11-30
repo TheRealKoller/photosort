@@ -1601,8 +1601,10 @@ class ExportPhoto(Base):
     """Der Mengen-Schnappschuss EINES Export-Laufs: je exportiertem Foto eine Zeile (Muster
     `CriterionScoringRun.rankings`).
 
-    `relative_path` ist beim Anlegen des Laufs EINGEFROREN und zugleich der Zielpfad unter dem
-    Lauf-Ordner (der Zielordner spiegelt die Quellstruktur). `photo_id` ist
+    `relative_path` ist beim Anlegen des Laufs EINGEFROREN und ist der QUELLPFAD. `destination_path`
+    traegt den eingefrorenen Zielpfad unter dem Lauf-Ordner (`JJJJ-MM-TT/Dateiname`); er steht
+    fest, bevor das erste `COPY` laeuft, und wird danach nicht mehr geschrieben. `copied` sagt nur,
+    was das `COPY` bewiesen hat: nur der Erfolgszweig des Workers setzt es. `photo_id` ist
     NULLABLE: ein spaeter geloeschtes Foto laesst den Schnappschuss stehen - "welche Auswahl wohin
     exportiert wurde" bleibt nachvollziehbar, auch wenn die Quelle verschwindet. `error` ist
     nullable und traegt die Fehlermeldung eines fehlgeschlagenen `COPY`; der Lauf laeuft weiter."""
@@ -1620,6 +1622,12 @@ class ExportPhoto(Base):
         default=None,
     )
     relative_path: Mapped[str]
+    # Nur das Anlegen der Zeile schreibt diesen Wert (worker/export.py) - ein zweiter Schreiber
+    # benennt einen bestehenden Lauf um und zerstoert die Rueckverfolgbarkeit.
+    destination_path: Mapped[str]
+    # Erst nach erfolgreichem `COPY`; ein falsches `true` liesse die Oberflaeche eine Datei
+    # behaupten, die es auf OpenCloud nie gab.
+    copied: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
     error: Mapped[str | None] = mapped_column(default=None)
 
     export_run: Mapped[ExportRun] = relationship(back_populates="photos")

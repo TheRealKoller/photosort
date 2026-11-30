@@ -1990,22 +1990,40 @@
         "title": "ExchangeStatsOut",
         "type": "object"
       },
-      "ExportPhotoErrorOut": {
+      "ExportPhotoOut": {
+        "description": "Eine Zeile des eingefrorenen Schnappschusses: Quellpfad, Zielpfad, Kopierstand, Fehler.\n\n`source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten\nsymmetrisch, obwohl die Spalte in der Datenbank anders heisst.",
         "properties": {
-          "error": {
-            "title": "Error",
+          "copied": {
+            "title": "Copied",
+            "type": "boolean"
+          },
+          "destination_path": {
+            "title": "Destination Path",
             "type": "string"
           },
-          "relative_path": {
-            "title": "Relative Path",
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "source_path": {
+            "title": "Source Path",
             "type": "string"
           }
         },
         "required": [
-          "relative_path",
+          "source_path",
+          "destination_path",
+          "copied",
           "error"
         ],
-        "title": "ExportPhotoErrorOut",
+        "title": "ExportPhotoOut",
         "type": "object"
       },
       "ExportPreviewOut": {
@@ -2022,7 +2040,7 @@
         "type": "object"
       },
       "ExportRunDetailOut": {
-        "description": "Der Export-Lauf samt Fehlerliste je Foto - die Bestaetigung DANACH.\n\nTeilfehler enden mit Status `success`: der Lauf hat jedes Foto versucht, und die\ngescheiterten stehen in `failed_photos` neben `failed_count`. `success` ist damit keine\nAussage \"jedes Foto liegt auf OpenCloud\". Den Abbruchmerker traegt der Polling-Zustand\n(`ExportRunSummary.cancel_requested_at`), nicht dieses Detail.",
+        "description": "Der Export-Lauf samt JEDER Zeile - die Bestaetigung DANACH.\n\nTeilfehler enden mit Status `success`: der Lauf hat jedes Foto versucht, und die\ngescheiterten Zeilen tragen `copied=false` und `error`. `success` ist damit keine Aussage\n\"jedes Foto liegt auf OpenCloud\". Den Abbruchmerker traegt der Polling-Zustand\n(`ExportRunSummary.cancel_requested_at`), nicht dieses Detail.",
         "properties": {
           "error_message": {
             "anyOf": [
@@ -2043,13 +2061,6 @@
             "title": "Failed Count",
             "type": "integer"
           },
-          "failed_photos": {
-            "items": {
-              "$ref": "#/components/schemas/ExportPhotoErrorOut"
-            },
-            "title": "Failed Photos",
-            "type": "array"
-          },
           "finished_at": {
             "anyOf": [
               {
@@ -2069,6 +2080,13 @@
           "photo_count": {
             "title": "Photo Count",
             "type": "integer"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPhotoOut"
+            },
+            "title": "Photos",
+            "type": "array"
           },
           "started_at": {
             "format": "date-time",
@@ -2100,7 +2118,7 @@
           "exported_count",
           "failed_count",
           "error_message",
-          "failed_photos"
+          "photos"
         ],
         "title": "ExportRunDetailOut",
         "type": "object"
@@ -8668,9 +8686,61 @@
         ]
       }
     },
+    "/projects/{project_id}/exports": {
+      "get": {
+        "description": "Jeder Lauf des Projekts, den juengsten zuerst (`started_at desc, id desc`).\n\n`ExportRunSummary` wird aus `api/projects.py` importiert, nicht zweitdefiniert: die\nProjektantwort und diese Liste zeigen sonst zwei Formen desselben Laufs. Ein unbekanntes\nProjekt ist `404`, keine leere Liste - sonst waere \"Projekt unbekannt\" von \"kein Export\"\nununterscheidbar.",
+        "operationId": "list_export_runs_projects__project_id__exports_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExportRunSummary"
+                  },
+                  "title": "Response List Export Runs Projects  Project Id  Exports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Export Runs",
+        "tags": [
+          "export"
+        ]
+      }
+    },
     "/projects/{project_id}/exports/{run_id}": {
       "get": {
-        "description": "Der Lauf samt Fehlerliste je Foto - die Bestätigung DANACH (Anzahl, Zielpfad, Teilfehler).\nProjekt-skopiert: ein Lauf eines anderen Projekts ist `404`, kein Inhalts-Orakel.",
+        "description": "Der Lauf samt JEDER Zeile, aufsteigend nach `destination_path`.\n\nProjekt-skopiert: ein Lauf eines anderen Projekts ist `404` und antwortet wortgleich wie ein\nunbekannter - kein Inhalts-Orakel. DB-only, ohne OpenCloud-Aufruf.",
         "operationId": "get_export_run_projects__project_id__exports__run_id__get",
         "parameters": [
           {

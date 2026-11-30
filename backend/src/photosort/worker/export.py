@@ -1,4 +1,9 @@
-"""Der Export-Lauf: Zielordner, Schnappschuss, COPY je Foto."""
+"""Der Export-Lauf: Zielordner, eingefrorener Plan, COPY je Foto.
+
+Der Plan (Tag, Nummer, Event-Teil, Zielpfad) steht FEST, bevor der erste Schreibzugriff laeuft:
+er wird in den Schnappschuss committet, und ab dort ist er unveraenderlich. Kopiert wird
+ausschliesslich nach `destination_path`; ein gescheitertes Foto laesst seine Nummer frei.
+"""
 
 from __future__ import annotations
 
@@ -6,13 +11,17 @@ import asyncio
 from datetime import datetime
 from typing import Any, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import photosort.worker._runs as runs
 from photosort.config import settings
 from photosort.db import async_session_factory
-from photosort.final_selection import included_photos
+from photosort.events import EventSpan
+from photosort.export_plan import EventFacts, ExportEntry, PlannedPhoto, plan_export
+from photosort.final_selection import IncludedSelection, included_photos
 from photosort.models import (
+    Event,
     ExportPhoto,
     ExportRun,
     ExportRunStatus,
@@ -82,16 +91,51 @@ def build_export_folder_name(project_name: str, now: datetime) -> str:
     return f"{name} {timestamp}".strip()
 
 
-def _parent_folders(relative_path: str) -> list[str]:
-    """Die Unterordner eines `relative_path` (ohne den Dateinamen), in Einfuegetiefe - die MKCOL-
-    Menge, die den Zielordner die Quellstruktur spiegeln laesst."""
-    parts = [part for part in relative_path.split("/") if part][:-1]
-    folders: list[str] = []
-    current = ""
-    for part in parts:
-        current = f"{current}/{part}" if current else part
-        folders.append(current)
-    return folders
+async def _plan_for(session: AsyncSession, selection: IncludedSelection) -> list[PlannedPhoto]:
+    """Der Zielplan des Laufs - Endauswahl UND Eventzeilen aus DEMSELBEN Lauf.
+
+    Gelesen werden genau sechs Spalten (`id`, `started_at`, `ended_at`, `place_kind`,
+    `landmark_name`, `place_name`), kein `SELECT *`: Der Plan braucht weder Koordinaten noch
+    Position."""
+    if selection.run_id is None:
+        return []
+    rows = (
+        await session.execute(
+            select(
+                Event.id,
+                Event.started_at,
+                Event.ended_at,
+                Event.place_kind,
+                Event.landmark_name,
+                Event.place_name,
+            ).where(Event.criterion_scoring_run_id == selection.run_id)
+        )
+    ).all()
+    facts = [
+        EventFacts(
+            event_id=row.id,
+            started_at=row.started_at,
+            ended_at=row.ended_at,
+            place_kind=row.place_kind,
+            landmark_name=row.landmark_name,
+            place_name=row.place_name,
+        )
+        for row in rows
+    ]
+    spans = [
+        EventSpan(event_id=fact.event_id, started_at=fact.started_at, ended_at=fact.ended_at)
+        for fact in facts
+    ]
+    entries = [
+        ExportEntry(
+            photo_id=photo.photo_id,
+            relative_path=photo.relative_path,
+            taken_at=photo.taken_at,
+            ranked_event_id=photo.ranked_event_id,
+        )
+        for photo in selection.photos
+    ]
+    return plan_export(entries, spans, facts)
 
 
 def _export_overlaps_scan_root(opencloud_path: str) -> bool:
@@ -127,7 +171,7 @@ async def run_export(
         included = await included_photos(session, project.id)
     else:
         included = await included_photos(session, project.id)
-        if not included:
+        if not included.photos:
             return None
         run = ExportRun(project_id=project.id, status=ExportRunStatus.RUNNING)
         session.add(run)
@@ -139,20 +183,30 @@ async def run_export(
     # neuen Ordner.
     target_path = f"{EXPORT_ROOT_FOLDER}/{build_export_folder_name(project.name, runs.now_utc())}"
     run.target_path = target_path
-    run.photo_count = len(included)
+    # Der Plan steht, BEVOR der erste Schreibzugriff laeuft, und wird mit EINEM Commit
+    # eingefroren. Ab hier ist er unveraenderlich; ein gescheitertes Foto laesst seine Nummer frei.
+    plan = await _plan_for(session, included)
+    run.photo_count = len(plan)
     snapshots: dict[int, ExportPhoto] = {}
-    for entry in included:
+    for planned in plan:
         row = ExportPhoto(
-            export_run_id=run.id, photo_id=entry.photo_id, relative_path=entry.relative_path
+            export_run_id=run.id,
+            photo_id=planned.photo_id,
+            relative_path=planned.relative_path,
+            destination_path=planned.destination_path,
+            copied=False,
         )
+        if planned.error is not None:
+            row.error = planned.error
         session.add(row)
-        snapshots[entry.photo_id] = row
+        snapshots[planned.photo_id] = row
     await session.commit()
 
-    # Vor dem `try`, damit beide Fehlerpfade die Zaehler-Standorte kennen - sie stehen auch bei
-    # einem Abbruch VOR der COPY-Schleife auf 0.
+    # Vor dem `try`, damit beide Fehlerpfade die Zaehler-Standorte kennen. Eine Zeile, deren
+    # Endung ausserhalb `IMAGE_EXTENSIONS` liegt, ist schon jetzt ein Einzelfehler - sie wird nie
+    # kopiert.
     exported = 0
-    failed = 0
+    failed = sum(1 for planned in plan if planned.error is not None)
 
     try:
         drive = await client.resolve_drive(settings.opencloud_drive_name or None)
@@ -175,31 +229,38 @@ async def run_export(
         await client.mkcol(webdav_url, EXPORT_ROOT_FOLDER)
         await client.mkcol(webdav_url, target_path)
 
-        subfolders: list[str] = []
-        seen: set[str] = set()
-        for entry in included:
-            for folder in _parent_folders(entry.relative_path):
-                if folder not in seen:
-                    seen.add(folder)
-                    subfolders.append(folder)
-        for folder in subfolders:
-            await client.mkcol(webdav_url, f"{target_path}/{folder}")
+        # Je ZIELTAG genau ein Ordner, aufsteigend. Die Ordner entstehen aus dem Plan, nicht aus
+        # dem Kopiererfolg: ein Tag, dessen einziges Foto spaeter scheitert, behaelt seinen Ordner.
+        day_folders: list[str] = []
+        seen_days: set[str] = set()
+        for planned in plan:
+            day = planned.day.isoformat()
+            if day not in seen_days:
+                seen_days.add(day)
+                day_folders.append(day)
+        for day in day_folders:
+            await client.mkcol(webdav_url, f"{target_path}/{day}")
 
-        for index, entry in enumerate(included):
+        for index, planned in enumerate(plan):
             if await cancel_requested(session, run):
                 break
-            try:
-                # Das Ziel laeuft AUSSCHLIESSLICH ueber `join_remote_path` - nie manuelle Konkatenation roher
-                # Namen (Security Muss gegen Header-Injection und `..`-Ausbruch). Der `join_remote_path`
-                # steht INNERHALB des je-Foto-try: ein Foto, dessen Name die Regeln verletzt
-                # (`..`-Segment), scheitert als Einzelfehler in `export_photos.error`, nie bricht
-                # es den Lauf ab.
-                dest_url = join_remote_path(webdav_url, f"{target_path}/{entry.relative_path}")
-                await client.copy(webdav_url, entry.relative_path, dest_url)
-                exported += 1
-            except OpenCloudError as exc:
-                failed += 1
-                snapshots[entry.photo_id].error = str(exc)
+            snapshot = snapshots[planned.photo_id]
+            if planned.error is None:
+                try:
+                    # Das Ziel laeuft AUSSCHLIESSLICH ueber `join_remote_path` - nie manuelle
+                    # Konkatenation roher Namen (Security Muss gegen Header-Injection und
+                    # `..`-Ausbruch). Der Aufruf steht INNERHALB des je-Foto-try: ein Foto,
+                    # dessen Quellpfad die Regeln verletzt, scheitert als Einzelfehler in
+                    # `export_photos.error`, nie bricht es den Lauf ab.
+                    dest_url = join_remote_path(
+                        webdav_url, f"{target_path}/{planned.destination_path}"
+                    )
+                    await client.copy(webdav_url, planned.relative_path, dest_url)
+                    snapshot.copied = True
+                    exported += 1
+                except OpenCloudError as exc:
+                    failed += 1
+                    snapshot.error = str(exc)
             run.exported_count = exported
             run.failed_count = failed
             run.last_progress_at = runs.now_utc()

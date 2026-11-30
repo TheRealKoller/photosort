@@ -241,7 +241,12 @@ class OpenCloudClient:
         String-Konkatenation mit rohen Namen, sonst waere eine CRLF-Header-Injection im
         `Destination`-Header oder ein `..`-Ausbruch aus dem Zielordner moeglich."""
         source_url = join_remote_path(webdav_url, source_path)
-        response = await self._send("COPY", source_url, headers={"Destination": dest_url})
+        # `Overwrite: F` (RFC 4918): ein vorhandenes Ziel wird nie ersetzt. Ohne den Kopf
+        # ueberschriebe das zweite `COPY` das erste, und ein Foto fehlte im Album, ohne dass
+        # irgendwo ein Fehler stuende.
+        response = await self._send(
+            "COPY", source_url, headers={"Destination": dest_url, "Overwrite": "F"}
+        )
         _raise_for_status(response)
 
     async def mkcol(self, webdav_url: str, path: str) -> None:

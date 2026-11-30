@@ -1,5 +1,10 @@
 import { apiFetch } from './client'
-import type { ExportPreviewOut, ExportRunDetailOut, TriggerQueuedOut } from './types'
+import type {
+  ExportPreviewOut,
+  ExportRunDetailOut,
+  ExportRunSummary,
+  TriggerQueuedOut,
+} from './types'
 
 /**
  * Die Anzahl der Endauswahl-Fotos vor dem Auslösen - server-autoritativ: exakt die Menge, die der
@@ -25,7 +30,17 @@ export function triggerExport(projectId: number): Promise<TriggerQueuedOut> {
 }
 
 /**
- * Der Lauf samt Fehlerliste je Foto - die Bestätigung DANACH (Anzahl, Zielpfad, Teilfehler).
+ * Alle Läufe des Projekts, den jüngsten zuerst - die Quelle des Archivs. Serverreihenfolge,
+ * keine Filterung im Client.
+ */
+export function listExportRuns(projectId: number): Promise<ExportRunSummary[]> {
+  return apiFetch('/projects/{project_id}/exports', {
+    pathParams: { project_id: projectId },
+  })
+}
+
+/**
+ * Der Lauf samt JEDER Zeile des eingefrorenen Plans (Quelle, Ziel, Kopierstand, Fehler).
  */
 export function getExportRun(projectId: number, runId: number): Promise<ExportRunDetailOut> {
   return apiFetch('/projects/{project_id}/exports/{run_id}', {

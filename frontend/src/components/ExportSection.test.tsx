@@ -2,20 +2,26 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
-import type { ExportRunSummary } from '../api/types'
+import type { ExportPhotoOut, ExportRunSummary } from '../api/types'
 import {
   EXPORT_CANCELLED_BEFORE_START_TEXT,
   EXPORT_FOLDER_STAYS_TEXT,
   ExportSection,
 } from './ExportSection'
-import { useExport } from '../hooks/useExport'
+import { useExport, useExportRunDetail, useExportRuns } from '../hooks/useExport'
 
 const cancelMock = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, isError: false }))
 
-vi.mock('../hooks/useExport', () => ({ useExport: vi.fn() }))
+vi.mock('../hooks/useExport', () => ({
+  useExport: vi.fn(),
+  useExportRuns: vi.fn(),
+  useExportRunDetail: vi.fn(),
+}))
 vi.mock('../hooks/useOperations', () => ({ useCancelOperation: () => cancelMock }))
 
 const mockedUseExport = vi.mocked(useExport)
+const mockedUseExportRuns = vi.mocked(useExportRuns)
+const mockedUseExportRunDetail = vi.mocked(useExportRunDetail)
 
 function run(overrides: Partial<ExportRunSummary> = {}): ExportRunSummary {
   return {
@@ -33,6 +39,16 @@ function run(overrides: Partial<ExportRunSummary> = {}): ExportRunSummary {
   }
 }
 
+function photo(overrides: Partial<ExportPhotoOut> = {}): ExportPhotoOut {
+  return {
+    source_path: 'Quelle/a.jpg',
+    destination_path: '2026-11-01/2026-11-01_001.jpg',
+    copied: true,
+    error: null,
+    ...overrides,
+  }
+}
+
 function setup(overrides: Record<string, unknown> = {}) {
   mockedUseExport.mockReturnValue({
     project: { data: undefined, refetch: vi.fn() },
@@ -44,6 +60,18 @@ function setup(overrides: Record<string, unknown> = {}) {
     setAwaiting: vi.fn(),
     ...overrides,
   } as never)
+  mockedUseExportRuns.mockReturnValue({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  } as never)
+  mockedUseExportRunDetail.mockReturnValue({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  } as never)
 }
 
 describe('ExportSection', () => {
@@ -51,13 +79,23 @@ describe('ExportSection', () => {
     vi.clearAllMocks()
   })
 
-  it('zeigt die Anzahl und den Auslöser', () => {
+  it('zeigt die Anzahl und den Auslöser unter der Abschnittsüberschrift', () => {
     setup()
 
     render(<ExportSection projectId={1} />)
 
+    expect(screen.getByRole('heading', { level: 2, name: 'Export' })).toBeVisible()
     expect(screen.getByText('3 Fotos')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' })).not.toBeDisabled()
+  })
+
+  it('benutzt den gemeinsamen Plural "1 Foto"', () => {
+    setup({ preview: { data: { photo_count: 1 }, isSuccess: true } })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('1 Foto')).toBeVisible()
+    expect(screen.queryByText('1 Fotos')).not.toBeInTheDocument()
   })
 
   it('sperrt den Auslöser bei leerer Endauswahl mit sichtbarem Grund', () => {
@@ -90,18 +128,47 @@ describe('ExportSection', () => {
     expect(screen.getByRole('button', { name: 'Erneut exportieren' })).toBeVisible()
   })
 
-  it('zeigt bei Teilfehlern eine Warnung mit der Liste der nicht übertragenen Fotos', () => {
+  it('zeigt bei Teilfehlern die drei Fassungen der Meldung und die vollständige Liste', () => {
     setup({
       lastRun: run({ exported_count: 2, failed_count: 1 }),
       runDetail: {
-        data: { failed_photos: [{ relative_path: 'kaputt.jpg', error: 'COPY kaputt' }] },
+        data: {
+          photos: [
+            photo(),
+            photo({
+              source_path: 'Quelle/kaputt.jpg',
+              destination_path: '2026-11-01/2026-11-01_003.jpg',
+              copied: false,
+              error: 'COPY kaputt',
+            }),
+          ],
+        },
       } as never,
     })
 
     render(<ExportSection projectId={1} />)
 
-    expect(screen.getByText('Einige Fotos konnten nicht übertragen werden')).toBeVisible()
-    expect(screen.getByText('kaputt.jpg')).toBeVisible()
+    expect(screen.getByText('1 von 2 Fotos konnte nicht übertragen werden')).toBeVisible()
+    expect(screen.getByText('aus Quelle/kaputt.jpg')).toBeVisible()
+    expect(screen.getByText('2026-11-01/2026-11-01_003.jpg')).toBeVisible()
+    expect(screen.getByText('COPY kaputt')).toBeVisible()
+    // Die Liste steht als Geschwister UNTER der Meldung, nicht in ihrem <p>.
+    const alert = screen.getByRole('alert')
+    expect(within(alert).queryByText('Quelle/kaputt.jpg')).not.toBeInTheDocument()
+  })
+
+  it('zeigt "Kein Foto konnte übertragen werden", wenn alle scheitern', () => {
+    setup({
+      lastRun: run({ exported_count: 0, failed_count: 1 }),
+      runDetail: {
+        data: { photos: [photo({ copied: false, error: 'COPY kaputt' })] },
+      } as never,
+    })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('Kein Foto konnte übertragen werden')).toBeVisible()
+    expect(screen.getByText('COPY kaputt')).toBeVisible()
   })
 
   it('zeigt bei einem fehlgeschlagenen Lauf eine Fehlermeldung statt eines RerunBlocks', () => {
@@ -123,6 +190,52 @@ describe('ExportSection', () => {
     await user.click(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' }))
 
     expect(mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('zeigt ohne Export kein Archiv und keinen leeren Knopf', () => {
+    setup()
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.queryByRole('button', { name: 'Exporte anzeigen' })).not.toBeInTheDocument()
+  })
+
+  it('öffnet das Archiv auch bei leerer Endauswahl und lädt die Zuordnung erst beim Aufklappen', async () => {
+    setup({
+      preview: { data: { photo_count: 0 }, isSuccess: true },
+      lastRun: run(),
+      runDetail: { data: { photos: [] } } as never,
+    })
+    mockedUseExportRuns.mockReturnValue({
+      data: [run()],
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never)
+    mockedUseExportRunDetail.mockReturnValue({
+      data: { photos: [photo()] },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never)
+    const user = userEvent.setup()
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Exporte anzeigen' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Exporte' })).toBeVisible()
+    expect(within(dialog).getByText('Abgeschlossen')).toBeVisible()
+    expect(within(dialog).queryByText('2026-11-01_001.jpg')).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /Zuordnung anzeigen/ }))
+
+    expect(within(dialog).getByText('2026-11-01_001.jpg')).toBeVisible()
+    expect(within(dialog).queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Nicht übertragen')).not.toBeInTheDocument()
+    expect(mockedUseExportRunDetail).toHaveBeenLastCalledWith(1, 1)
   })
 })
 
@@ -204,9 +317,10 @@ describe('ExportSection: Abbrechen (Spec 0641)', () => {
     expect(path).toHaveClass('font-mono', 'break-all')
     expect(screen.getByText(EXPORT_FOLDER_STAYS_TEXT)).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    // Kein Lösch-/Verwerfen-Angebot - nur der Auslöser bleibt, mit der Startbeschriftung.
+    // Kein Lösch-/Verwerfen-Angebot - Auslöser und Archiv bleiben, sonst nichts.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Nach OpenCloud exportieren',
+      'Exporte anzeigen',
     ])
     expect(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' })).toBeEnabled()
   })

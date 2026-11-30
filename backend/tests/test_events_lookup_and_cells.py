@@ -11,6 +11,7 @@ from pathlib import Path
 
 from photosort.events import (
     EventSpan,
+    event_containing,
     event_for_time,
 )
 from tests.support.event_grouping import T0
@@ -25,6 +26,49 @@ def _span(event_id: int, start_minutes: int, end_minutes: int) -> EventSpan:
         started_at=T0 + timedelta(minutes=start_minutes),
         ended_at=T0 + timedelta(minutes=end_minutes),
     )
+
+
+class TestEventContaining:
+    """Die ENTHALTENSEIN-Stufe von `event_for_time`, herausgeloest fuer den Export.
+
+    DER UNTERSCHIED ZUR NAEHERUNG ist die Zusage: Eine Zeit ausserhalb jeder Spanne ist hier
+    `None`, auch wenn ein Event beliebig nah liegt. Der Export faellt ausdruecklich NICHT auf das
+    naechste Event zurueck."""
+
+    def test_a_time_inside_belongs_to_that_event(self) -> None:
+        assert event_containing([_span(7, 0, 60)], T0 + timedelta(minutes=30)) == 7
+
+    def test_both_bounds_are_inclusive(self) -> None:
+        spans = [_span(3, 0, 60)]
+
+        assert event_containing(spans, T0) == 3
+        assert event_containing(spans, T0 + timedelta(minutes=60)) == 3
+
+    def test_proximity_does_not_count(self) -> None:
+        assert event_containing([_span(1, 0, 60)], T0 + timedelta(minutes=61)) is None
+        assert event_containing([], T0) is None
+
+    def test_touching_spans_go_to_the_earlier_event(self) -> None:
+        earlier = _span(1, 0, 60)
+        later = _span(2, 60, 120)
+        moment = T0 + timedelta(minutes=60)
+
+        assert event_containing([earlier, later], moment) == 1
+        assert event_containing([later, earlier], moment) == 1
+
+    def test_two_containing_spans_go_to_the_earlier_start(self) -> None:
+        earlier = _span(5, 0, 120)
+        later = _span(6, 30, 90)
+        moment = T0 + timedelta(minutes=60)
+
+        assert event_containing([later, earlier], moment) == 5
+
+    def test_the_result_does_not_depend_on_the_input_order(self) -> None:
+        spans = [_span(1, 0, 60), _span(2, 20, 80), _span(3, 200, 260)]
+        moment = T0 + timedelta(minutes=30)
+
+        for permutation in permutations(spans):
+            assert event_containing(list(permutation), moment) == 1
 
 
 class TestEventForTime:

@@ -2958,7 +2958,12 @@ async def test_deleting_a_photo_leaves_the_export_snapshot_with_a_null_photo_id(
     db_session.add(run)
     await db_session.flush()
     db_session.add(
-        ExportPhoto(export_run_id=run.id, photo_id=photo.id, relative_path=photo.relative_path)
+        ExportPhoto(
+            export_run_id=run.id,
+            photo_id=photo.id,
+            relative_path=photo.relative_path,
+            destination_path=f"2026-07-20/{photo.relative_path}",
+        )
     )
     await db_session.commit()
 
@@ -2969,3 +2974,62 @@ async def test_deleting_a_photo_leaves_the_export_snapshot_with_a_null_photo_id(
     assert len(rows) == 1
     assert rows[0].photo_id is None
     assert rows[0].relative_path == photo.relative_path
+    assert rows[0].destination_path == f"2026-07-20/{photo.relative_path}"
+
+
+async def test_a_new_export_photo_starts_uncopied(db_session: AsyncSession) -> None:
+    """`copied` ist `false`, bis ein `COPY` ihn beweist - auch auf der Modellseite, nicht nur in
+    der Migration."""
+    photo = await _make_photo(db_session)
+    run = ExportRun(project_id=photo.project_id, status=ExportRunStatus.RUNNING)
+    db_session.add(run)
+    await db_session.flush()
+    db_session.add(
+        ExportPhoto(
+            export_run_id=run.id,
+            photo_id=photo.id,
+            relative_path=photo.relative_path,
+            destination_path="2026-07-20/a.jpg",
+        )
+    )
+    await db_session.commit()
+
+    row = (await db_session.execute(select(ExportPhoto))).scalar_one()
+    assert row.copied is False
+    assert ExportPhoto.__table__.c.copied.server_default is not None
+
+
+_DESTINATION_WRITER = "worker/export.py"
+
+
+def _destination_path_writers(source: str) -> set[str]:
+    """Ob dieses Modul `destination_path` SCHREIBT - ueber den Syntaxbaum.
+
+    Zwei Schreibformen: eine Zuweisung an ein Attribut `destination_path` und ein
+    Schluesselwortargument `destination_path=` im Konstruktor `ExportPhoto(...)` (das Anlegen der
+    Zeile). Lesen (`ExportPhoto.destination_path`, `row.destination_path`) ist keine Zuweisung, und
+    ein gleichnamiges Feld einer ANDEREN Klasse (der Plan) schreibt die Spalte nicht."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr == "destination_path":
+            if isinstance(node.ctx, ast.Store):
+                return {"schreibt"}
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name == "ExportPhoto" and any(
+                keyword.arg == "destination_path" for keyword in node.keywords
+            ):
+                return {"schreibt"}
+    return set()
+
+
+def test_only_the_worker_writes_the_destination_path() -> None:
+    """S7: `destination_path` wird genau einmal geschrieben, beim Anlegen der Zeile. Ein zweiter
+    Schreiber benennt einen bestehenden Lauf um und zerstoert die Rueckverfolgbarkeit."""
+    source_root = Path(photosort.__file__).resolve().parent
+    writers = {
+        str(path.relative_to(source_root))
+        for path in source_root.rglob("*.py")
+        if _destination_path_writers(path.read_text(encoding="utf-8"))
+    }
+
+    assert writers == {_DESTINATION_WRITER}

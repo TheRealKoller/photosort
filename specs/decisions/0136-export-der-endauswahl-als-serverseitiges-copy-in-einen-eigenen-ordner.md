@@ -1,6 +1,10 @@
 # 0136 - Export der Endauswahl: serverseitiges WebDAV COPY in einen eigenen Zielordner
 
 **Status:** Accepted
+**Teilweise abgelöst:** ADR
+[`0156`](./0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md) —
+in Punkt 2 der Absatz „Der Zielordner bildet die Quell-Unterordnerstruktur ab“, in Punkt 3 die
+Aussage, `relative_path` sei zugleich Zielpfad. Alle übrigen Festlegungen gelten unverändert.
 **Datum:** 2026-11-01
 **Bezug:** Issue [#263](https://github.com/TheRealKoller/photosort/issues/263), Spec
 [`0431`](../features/0431-endauswahl-gemeinsam.md) und ADR
