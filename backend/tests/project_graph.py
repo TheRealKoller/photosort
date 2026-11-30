@@ -380,6 +380,7 @@ async def build_project_graph(
                 export_run_id=export_run.id,
                 photo_id=photo.id,
                 relative_path=photo.relative_path,
+                destination_path=f"{now.date()}/{photo.relative_path.rsplit('/', 1)[-1]}",
             ),
         ]
     )
