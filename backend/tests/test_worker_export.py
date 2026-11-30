@@ -16,11 +16,14 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort.db import make_session_factory
+from photosort.export_plan import UNSUPPORTED_EXTENSION_ERROR
 from photosort.models import (
     CriterionScoringRun,
+    Event,
     ExportPhoto,
     ExportRun,
     ExportRunStatus,
+    FinalSelectionDecision,
     Photo,
     PhotoRanking,
     Project,
@@ -75,6 +78,10 @@ class RecordingExportClient:
             raise OpenCloudError("MKCOL fehlgeschlagen")
 
     async def copy(self, webdav_url: str, source_path: str, dest_url: str) -> None:
+        # Dieselbe Quellabwehr wie `join_remote_path`: ein `..`-Segment scheitert als
+        # Einzelfehler, nie als Laufabbruch.
+        if ".." in source_path.split("/"):
+            raise OpenCloudError("Ungültiger Pfad: enthält nicht erlaubte '..'-Segmente.")
         self.copy_calls.append((source_path, dest_url))
         if source_path in self._fail_copy:
             raise OpenCloudError("COPY fehlgeschlagen")
@@ -96,22 +103,33 @@ async def _successful_run(session: AsyncSession, project: Project) -> CriterionS
     return await add_successful_run(session, project)
 
 
-async def _photo(session: AsyncSession, project: Project, path: str) -> Photo:
+async def _photo(
+    session: AsyncSession,
+    project: Project,
+    path: str,
+    taken_at: datetime | None = None,
+) -> Photo:
     return await add_photo(
         session,
         project,
         path,
-        taken_at=datetime.now(UTC).replace(tzinfo=None),
+        taken_at=datetime.now(UTC).replace(tzinfo=None) if taken_at is None else taken_at,
         flush=True,
     )
 
 
 async def _propose(session: AsyncSession, run: CriterionScoringRun, photo: Photo) -> None:
+    await _propose_to(session, run, photo, await event_id_of_run(session, run))
+
+
+async def _propose_to(
+    session: AsyncSession, run: CriterionScoringRun, photo: Photo, event_id: int
+) -> None:
     session.add(
         PhotoRanking(
             criterion_scoring_run_id=run.id,
             photo_id=photo.id,
-            event_id=await event_id_of_run(session, run),
+            event_id=event_id,
             rank_score=0.9,
             rank_position=1,
             selection_position=1,
@@ -120,12 +138,44 @@ async def _propose(session: AsyncSession, run: CriterionScoringRun, photo: Photo
     await session.flush()
 
 
+async def _event(
+    session: AsyncSession,
+    run: CriterionScoringRun,
+    *,
+    position: int,
+    started_at: datetime,
+    ended_at: datetime,
+    place_kind: str | None = None,
+    landmark_name: str | None = None,
+    place_name: str | None = None,
+) -> Event:
+    event = Event(
+        criterion_scoring_run_id=run.id,
+        position=position,
+        started_at=started_at,
+        ended_at=ended_at,
+        place_kind=place_kind,
+        landmark_name=landmark_name,
+        place_name=place_name,
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
+async def _rows(session: AsyncSession, run: ExportRun) -> dict[str, ExportPhoto]:
+    rows = (
+        await session.execute(select(ExportPhoto).where(ExportPhoto.export_run_id == run.id))
+    ).scalars()
+    return {row.relative_path: row for row in rows}
+
+
 async def _two_users(session: AsyncSession) -> None:
     await _user(session, "first")
     await _user(session, "second")
 
 
-async def test_export_copies_each_included_photo_to_the_run_folder(
+async def test_export_copies_each_included_photo_to_its_planned_destination(
     db_session: AsyncSession,
 ) -> None:
     await _two_users(db_session)
@@ -145,44 +195,121 @@ async def test_export_copies_each_included_photo_to_the_run_folder(
     assert export_run.photo_count == 2
     assert export_run.exported_count == 2
     assert export_run.failed_count == 0
-    # Wurzel + Lauf-Ordner, genau zweimal.
-    assert client.mkcol_calls[0] == "PhotoSort-Export"
-    assert client.mkcol_calls[1] == export_run.target_path
+    rows = await _rows(db_session, export_run)
+    # Wurzel, Lauf-Ordner, danach je Zieltag genau ein Ordner.
+    assert client.mkcol_calls[:2] == ["PhotoSort-Export", export_run.target_path]
     assert client.mkcol_calls[1].startswith("PhotoSort-Export/Costa Rica ")
-    # Je Foto ein COPY mit Ziel `Lauf-Ordner/relative_path` (ueber `join_remote_path` - Segmente werden
-    # quotiert, Leerzeichen zu %20).
+    day = rows["a.jpg"].destination_path.split("/", 1)[0]
+    assert client.mkcol_calls[2:] == [f"{export_run.target_path}/{day}"]
     assert {source for source, _ in client.copy_calls} == {"a.jpg", "b.jpg"}
     for source, dest in client.copy_calls:
-        assert dest == join_remote_path(DRIVE.webdav_url, f"{export_run.target_path}/{source}")
+        # S2: Jedes Ziel ausschliesslich ueber `join_remote_path`, nie von Hand zusammengesetzt.
+        assert dest == join_remote_path(
+            DRIVE.webdav_url, f"{export_run.target_path}/{rows[source].destination_path}"
+        )
+        assert dest.isascii()
+        assert "\r" not in dest and "\n" not in dest
+        assert rows[source].copied is True
+        assert rows[source].error is None
 
 
-async def test_subfolders_get_one_deduplicated_mkcol_each(db_session: AsyncSession) -> None:
+async def test_day_folders_get_one_mkcol_each_in_ascending_order(
+    db_session: AsyncSession,
+) -> None:
+    """A1: Ein Tag mit einem Foto bekommt genau einen Ordner. Der Ordner entsteht aus dem Plan,
+    nicht aus dem Kopiererfolg - er steht schon, wenn alle `COPY`s noch scheitern."""
     await _two_users(db_session)
     project = await _project(db_session)
     run = await _successful_run(db_session, project)
-    # Zwei gleichnamige Basenamen in verschiedenen Unterordnern - kollisionsfrei, je Unterordner
-    # genau ein MKCOL.
-    one = await _photo(db_session, project, "Tag1/img.jpg")
-    two = await _photo(db_session, project, "Tag2/img.jpg")
-    nested = await _photo(db_session, project, "Tag1/Unter/img.jpg")
-    await _propose(db_session, run, one)
-    await _propose(db_session, run, two)
-    await _propose(db_session, run, nested)
+    event = await _event(
+        db_session,
+        run,
+        position=1,
+        started_at=datetime(2026, 10, 31, 23, 30),
+        ended_at=datetime(2026, 11, 1, 0, 40),
+        place_kind="landmark",
+        landmark_name="Mönchsberg",
+        place_name="Salzburg",
+    )
+    midnight = await _photo(
+        db_session, project, "midnight.jpg", taken_at=datetime(2026, 11, 1, 0, 20)
+    )
+    await _propose_to(db_session, run, midnight, event.id)
+    morning = await _photo(db_session, project, "morning.jpg", taken_at=datetime(2026, 11, 1, 9, 0))
+    evening = await _photo(db_session, project, "evening.jpg", taken_at=datetime(2026, 11, 2, 9, 0))
+    db_session.add_all(
+        [
+            FinalSelectionDecision(photo_id=morning.id, included=True),
+            FinalSelectionDecision(photo_id=evening.id, included=True),
+        ]
+    )
     await db_session.commit()
 
     client = RecordingExportClient()
     export_run = await run_export(db_session, client, project)
 
     assert export_run is not None
-    subfolder_mkcols = client.mkcol_calls[2:]
-    assert subfolder_mkcols == [
-        f"{export_run.target_path}/Tag1",
-        f"{export_run.target_path}/Tag2",
-        f"{export_run.target_path}/Tag1/Unter",
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert export_run.exported_count == 3
+    assert client.mkcol_calls[2:] == [
+        f"{export_run.target_path}/2026-10-31",
+        f"{export_run.target_path}/2026-11-01",
+        f"{export_run.target_path}/2026-11-02",
     ]
-    # Drei COPY, keiner ueberschreibt den anderen (Basename-Kollision strukturell ausgeschlossen).
-    assert len(client.copy_calls) == 3
-    assert len({dest for _, dest in client.copy_calls}) == 3
+    rows = await _rows(db_session, export_run)
+    # Mitternachts-Event: der Tag des Starts, Ende-zu-Ende mit Umlaut.
+    assert rows["midnight.jpg"].destination_path == (
+        "2026-10-31/2026-10-31_001_Moenchsberg-Salzburg.jpg"
+    )
+    assert rows["morning.jpg"].destination_path == "2026-11-01/2026-11-01_001.jpg"
+    assert [source for source, _ in client.copy_calls] == [
+        "midnight.jpg",
+        "morning.jpg",
+        "evening.jpg",
+    ]
+
+
+async def test_a_day_whose_only_photo_fails_keeps_its_folder(db_session: AsyncSession) -> None:
+    await _two_users(db_session)
+    project = await _project(db_session)
+    await _successful_run(db_session, project)
+    only = await _photo(db_session, project, "only.jpg", taken_at=datetime(2026, 11, 3, 9, 0))
+    db_session.add(FinalSelectionDecision(photo_id=only.id, included=True))
+    await db_session.commit()
+
+    client = RecordingExportClient(fail_copy={"only.jpg"})
+    export_run = await run_export(db_session, client, project)
+
+    assert export_run is not None
+    assert f"{export_run.target_path}/2026-11-03" in client.mkcol_calls
+    rows = await _rows(db_session, export_run)
+    assert rows["only.jpg"].copied is False
+    assert rows["only.jpg"].error is not None
+
+
+async def test_a_failure_in_the_middle_keeps_its_number_free(db_session: AsyncSession) -> None:
+    await _two_users(db_session)
+    project = await _project(db_session)
+    await _successful_run(db_session, project)
+    first = await _photo(db_session, project, "a.jpg", taken_at=datetime(2026, 11, 1, 9, 0))
+    second = await _photo(db_session, project, "b.jpg", taken_at=datetime(2026, 11, 1, 9, 1))
+    third = await _photo(db_session, project, "c.jpg", taken_at=datetime(2026, 11, 1, 9, 2))
+    for photo in (first, second, third):
+        db_session.add(FinalSelectionDecision(photo_id=photo.id, included=True))
+    await db_session.commit()
+
+    client = RecordingExportClient(fail_copy={"b.jpg"})
+    export_run = await run_export(db_session, client, project)
+
+    assert export_run is not None
+    assert export_run.exported_count == 2
+    assert export_run.failed_count == 1
+    rows = await _rows(db_session, export_run)
+    assert rows["a.jpg"].destination_path == "2026-11-01/2026-11-01_001.jpg"
+    assert rows["b.jpg"].destination_path == "2026-11-01/2026-11-01_002.jpg"
+    assert rows["c.jpg"].destination_path == "2026-11-01/2026-11-01_003.jpg"
+    assert rows["b.jpg"].copied is False
+    assert rows["b.jpg"].error == "COPY fehlgeschlagen"
 
 
 async def test_a_single_copy_failure_leaves_the_run_success_with_an_error_row(
@@ -196,7 +323,6 @@ async def test_a_single_copy_failure_leaves_the_run_success_with_an_error_row(
     await _propose(db_session, run, good)
     await _propose(db_session, run, bad)
     await db_session.commit()
-
     client = RecordingExportClient(fail_copy={"bad.jpg"})
     export_run = await run_export(db_session, client, project)
 
@@ -205,25 +331,18 @@ async def test_a_single_copy_failure_leaves_the_run_success_with_an_error_row(
     assert export_run.exported_count == 1
     assert export_run.failed_count == 1
 
-    rows = list(
-        (
-            await db_session.execute(
-                select(ExportPhoto).where(ExportPhoto.export_run_id == export_run.id)
-            )
-        ).scalars()
-    )
-    by_path = {row.relative_path: row for row in rows}
-    assert by_path["good.jpg"].error is None
-    assert by_path["bad.jpg"].error == "COPY fehlgeschlagen"
+    rows = await _rows(db_session, export_run)
+    assert rows["good.jpg"].error is None
+    assert rows["good.jpg"].copied is True
+    assert rows["bad.jpg"].error == "COPY fehlgeschlagen"
+    assert rows["bad.jpg"].copied is False
 
 
-async def test_a_photo_whose_name_violates_the_path_rules_is_a_single_failure(
+async def test_a_source_path_with_a_parent_traversal_is_a_single_failure(
     db_session: AsyncSession,
 ) -> None:
-    """Ein `..`-Segment im Namen (Fremdtext aus dem OpenCloud-Scan) laesst den Lauf nicht
-    abbrechen, sondern landet als Einzelfehler in `export_photos.error` - der Lauf endet trotzdem
-    `success` (Spec 0263, Security Muss: „ein Foto, dessen Name die Regeln verletzt, scheitert als
-    Einzelfehler, nie bricht es den Lauf ab")."""
+    """W3: Ein `..`-Segment im Quellpfad (Fremdtext aus dem OpenCloud-Scan) ist ein Einzelfehler,
+    kein Laufabbruch. Der Zielpfad kommt aus dem Plan und enthaelt den Quellpfad nicht."""
     await _two_users(db_session)
     project = await _project(db_session)
     run = await _successful_run(db_session, project)
@@ -241,16 +360,10 @@ async def test_a_photo_whose_name_violates_the_path_rules_is_a_single_failure(
     assert export_run.exported_count == 1
     assert export_run.failed_count == 1
 
-    rows = list(
-        (
-            await db_session.execute(
-                select(ExportPhoto).where(ExportPhoto.export_run_id == export_run.id)
-            )
-        ).scalars()
-    )
-    by_path = {row.relative_path: row for row in rows}
-    assert by_path["good.jpg"].error is None
-    assert by_path["../ausbruch.jpg"].error is not None
+    rows = await _rows(db_session, export_run)
+    assert rows["good.jpg"].error is None
+    assert rows["../ausbruch.jpg"].error is not None
+    assert rows["../ausbruch.jpg"].copied is False
 
 
 async def test_a_fatal_mkcol_failure_fails_the_run(db_session: AsyncSession) -> None:
@@ -268,6 +381,11 @@ async def test_a_fatal_mkcol_failure_fails_the_run(db_session: AsyncSession) -> 
     assert export_run.status == ExportRunStatus.FAILED
     assert export_run.error_message == "MKCOL fehlgeschlagen"
     assert export_run.finished_at is not None
+    # Der Plan wurde VOR dem Schreibzugriff committet: jede Zeile existiert, keine wurde kopiert.
+    rows = await _rows(db_session, export_run)
+    assert rows["a.jpg"].destination_path.startswith("2026-")
+    assert rows["a.jpg"].copied is False
+    assert client.copy_calls == []
 
 
 async def test_a_fatal_drive_failure_fails_the_run(db_session: AsyncSession) -> None:
@@ -417,6 +535,35 @@ async def test_the_snapshot_survives_a_source_change(db_session: AsyncSession) -
         )
     ).scalar_one()
     assert row.relative_path == "original.jpg"
+    assert row.destination_path.endswith("_original.jpg") is False
+    assert row.destination_path != "original.jpg"
+
+
+async def test_an_unsupported_extension_is_a_single_failure_without_a_copy(
+    db_session: AsyncSession,
+) -> None:
+    """S1: Ein Suffix ausserhalb `IMAGE_EXTENSIONS` wird nie als Ziel geschrieben - die Zeile
+    traegt den festen Satz, `copied` bleibt `false`, der Lauf endet `success`."""
+    await _two_users(db_session)
+    project = await _project(db_session)
+    run = await _successful_run(db_session, project)
+    good = await _photo(db_session, project, "good.jpg")
+    bad = await _photo(db_session, project, "raw.gif")
+    await _propose(db_session, run, good)
+    await _propose(db_session, run, bad)
+    await db_session.commit()
+
+    client = RecordingExportClient()
+    export_run = await run_export(db_session, client, project)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert export_run.exported_count == 1
+    assert export_run.failed_count == 1
+    rows = await _rows(db_session, export_run)
+    assert rows["raw.gif"].error == UNSUPPORTED_EXTENSION_ERROR
+    assert rows["raw.gif"].copied is False
+    assert [source for source, _ in client.copy_calls] == ["good.jpg"]
 
 
 def test_sanitize_project_name_strips_control_chars_and_slashes() -> None:
@@ -485,8 +632,10 @@ async def test_a_cancel_stops_before_the_next_copy_and_keeps_the_folder(
     assert len(client.copy_calls) == 2
     assert export_run.exported_count == 2
     assert export_run.photo_count == 3
-    assert export_run.target_path is not None
     assert client.mkcol_calls[1] == export_run.target_path
+    rows = (await db_session.execute(select(ExportPhoto).order_by(ExportPhoto.id))).scalars().all()
+    assert [row.copied for row in rows] == [True, True, False]
+    assert all(row.error is None for row in rows)
 
 
 async def test_a_queued_run_is_taken_over_and_runs(db_session: AsyncSession) -> None:

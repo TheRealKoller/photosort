@@ -18,6 +18,7 @@ from photosort.models import (
     Photo,
     PhotoRanking,
     Project,
+    ProjectCamera,
     Rating,
     RatingStatus,
     User,
@@ -89,9 +90,10 @@ async def test_included_photos_returns_exactly_the_included_set(db_session: Asyn
     db_session.add(FinalSelectionDecision(photo_id=e.id, included=True))
     await db_session.commit()
 
-    included = await included_photos(db_session, project.id)
+    selection = await included_photos(db_session, project.id)
 
-    assert {(entry.photo_id, entry.relative_path) for entry in included} == {
+    assert selection.run_id == run.id
+    assert {(entry.photo_id, entry.relative_path) for entry in selection.photos} == {
         (a.id, "a.jpg"),
         (c.id, "c.jpg"),
         (e.id, "e.jpg"),
@@ -110,10 +112,65 @@ async def test_included_photos_is_sorted_by_photo_id(db_session: AsyncSession) -
     await _propose(db_session, run, a)
     await db_session.commit()
 
-    included = await included_photos(db_session, project.id)
+    selection = await included_photos(db_session, project.id)
 
     # `z` wurde zuerst angelegt und traegt die kleinere Id - die Menge ist nach `photo_id` geordnet.
-    assert [entry.photo_id for entry in included] == [z.id, a.id]
+    assert [entry.photo_id for entry in selection.photos] == [z.id, a.id]
+
+
+async def test_included_photos_carries_the_planning_fields(db_session: AsyncSession) -> None:
+    """Der Export plant aus DIESEM Lauf: Lauf-Id, Aufnahmezeit und die Event-Id der Rangzeile."""
+    await _user(db_session, "first")
+    await _user(db_session, "second")
+    project = await _project(db_session)
+    run = await _successful_run(db_session, project)
+    event_id = await event_id_of_run(db_session, run)
+    proposed = await _photo(db_session, project, "proposed.jpg")
+    await _propose(db_session, run, proposed)
+    decided = await _photo(db_session, project, "decided.jpg")
+    db_session.add(FinalSelectionDecision(photo_id=decided.id, included=True))
+    await db_session.commit()
+
+    selection = await included_photos(db_session, project.id)
+
+    by_path = {entry.relative_path: entry for entry in selection.photos}
+    assert selection.run_id == run.id
+    assert by_path["proposed.jpg"].taken_at == proposed.taken_at
+    assert by_path["proposed.jpg"].ranked_event_id == event_id
+    # Ohne Rangzeile gibt es keine Event-Id - der Export nimmt dann `event_containing`.
+    assert by_path["decided.jpg"].ranked_event_id is None
+
+
+async def test_the_planning_time_is_the_corrected_taken_at_not_the_original(
+    db_session: AsyncSession,
+) -> None:
+    """T1: Gelesen wird `photos.taken_at` - bereits kamera-korrigiert. Der Versatz verschiebt den
+    Zieltag; `taken_at_original` darf hier nie durchschlagen."""
+    await _user(db_session, "first")
+    await _user(db_session, "second")
+    project = await _project(db_session)
+    run = await _successful_run(db_session, project)
+    camera = ProjectCamera(project_id=project.id, make="Canon", model="EOS 5D", offset_minutes=90)
+    db_session.add(camera)
+    await db_session.flush()
+    original = datetime(2026, 10, 31, 23, 0)
+    photo = await add_photo(
+        db_session,
+        project,
+        "camera.jpg",
+        taken_at=original,
+        camera=camera,
+        flush=True,
+    )
+    await _propose(db_session, run, photo)
+    await db_session.commit()
+
+    selection = await included_photos(db_session, project.id)
+
+    entry = selection.photos[0]
+    assert entry.taken_at == photo.taken_at
+    assert entry.taken_at.date() == datetime(2026, 11, 1).date()
+    assert photo.taken_at_original != entry.taken_at
 
 
 async def test_included_photos_is_empty_without_a_successful_run(db_session: AsyncSession) -> None:
@@ -123,7 +180,10 @@ async def test_included_photos_is_empty_without_a_successful_run(db_session: Asy
     await _photo(db_session, project, "a.jpg")
     await db_session.commit()
 
-    assert await included_photos(db_session, project.id) == []
+    selection = await included_photos(db_session, project.id)
+
+    assert selection.photos == []
+    assert selection.run_id is None
 
 
 async def test_included_photos_is_empty_with_zero_users(db_session: AsyncSession) -> None:
@@ -134,7 +194,9 @@ async def test_included_photos_is_empty_with_zero_users(db_session: AsyncSession
     await _propose(db_session, run, a)
     await db_session.commit()
 
-    assert await included_photos(db_session, project.id) == []
+    selection = await included_photos(db_session, project.id)
+
+    assert selection.photos == []
 
 
 async def test_selection_state_of_is_the_shared_rule(db_session: AsyncSession) -> None:

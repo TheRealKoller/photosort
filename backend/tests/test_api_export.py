@@ -75,7 +75,14 @@ async def _add_export_run(
     )
     session.add(run)
     await session.flush()
-    session.add(ExportPhoto(export_run_id=run.id, photo_id=None, relative_path="a.jpg"))
+    session.add(
+        ExportPhoto(
+            export_run_id=run.id,
+            photo_id=None,
+            relative_path="a.jpg",
+            destination_path="2026-11-01/2026-11-01_001.jpg",
+        )
+    )
     await session.commit()
     await session.refresh(run)
     return run
@@ -169,8 +176,17 @@ async def test_get_export_run_lists_only_the_failed_photos(
     await db_session.flush()
     db_session.add_all(
         [
-            ExportPhoto(export_run_id=run.id, relative_path="ok.jpg"),
-            ExportPhoto(export_run_id=run.id, relative_path="kaputt.jpg", error="COPY kaputt"),
+            ExportPhoto(
+                export_run_id=run.id,
+                relative_path="ok.jpg",
+                destination_path="2026-11-01/2026-11-01_001.jpg",
+            ),
+            ExportPhoto(
+                export_run_id=run.id,
+                relative_path="kaputt.jpg",
+                destination_path="2026-11-01/2026-11-01_002.jpg",
+                error="COPY kaputt",
+            ),
         ]
     )
     await db_session.commit()

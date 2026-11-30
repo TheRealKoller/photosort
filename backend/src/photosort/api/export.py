@@ -81,8 +81,8 @@ async def export_preview(
     """Die Anzahl der Endauswahl-Fotos - dieselbe Ableitung, die der Export gleich nimmt
     (`final_selection.included_photos`), server-autoritativ vor dem Ausloesen."""
     await _ensure_project(session, project_id)
-    included = await included_photos(session, project_id)
-    return ExportPreviewOut(photo_count=len(included))
+    selection = await included_photos(session, project_id)
+    return ExportPreviewOut(photo_count=len(selection.photos))
 
 
 @router.post(
@@ -99,7 +99,7 @@ async def trigger_export(
     Ohne Endauswahl entsteht kein Lauf - die Antwort bleibt dieselbe. Kein `current_user`: das
     Ergebnis gehoert dem Projekt."""
     await _ensure_project(session, project_id)
-    if not await included_photos(session, project_id):
+    if not (await included_photos(session, project_id)).photos:
         return TriggerQueuedOut(status="queued")
     run = ExportRun(project_id=project_id, status=ExportRunStatus.QUEUED)
     session.add(run)

@@ -7,12 +7,15 @@ der Plan die einzige Stelle ist, an der fremder Ortsname zu einem Dateinamen wir
 
 from __future__ import annotations
 
+import ast
 import re
 from datetime import datetime
 from itertools import permutations
+from pathlib import Path
 
 import pytest
 
+import photosort
 from photosort.events import EventSpan
 from photosort.export_plan import (
     EVENT_NAME_PART_MAX_LENGTH,
@@ -412,3 +415,33 @@ class TestPlanExport:
             assert all(
                 not segment.startswith(".") for segment in planned.destination_path.split("/")
             )
+
+
+SRC_DIR = Path(photosort.__file__).resolve().parent
+
+
+def _imports(relative_path: str) -> set[str]:
+    tree = ast.parse((SRC_DIR / relative_path).read_text(encoding="utf-8"))
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            modules.add(node.module)
+    return modules
+
+
+def test_the_plan_module_is_pure() -> None:
+    """Rein: keine `api/`-, keine DB-Imports - der Plan laeuft im Worker und ist ohne Session
+    pruefbar."""
+    modules = _imports("export_plan.py")
+
+    assert not {module for module in modules if module.startswith("photosort.api")}
+    assert modules.isdisjoint({"photosort.db", "photosort.models"})
+
+
+def test_the_export_modules_add_no_logging() -> None:
+    """S9: Keine neue Logzeile - ein Dateiname aus WebDAV darf Zeilenumbrueche enthalten, und
+    Pfade sowie Ortsnamen gehoeren nicht in `docker compose logs`."""
+    for module in ("export_plan.py", "worker/export.py", "api/export.py"):
+        assert "logging" not in _imports(module)

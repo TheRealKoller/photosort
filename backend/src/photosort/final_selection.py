@@ -20,6 +20,7 @@ Dieses Modul importiert AUSDRUECKLICH NICHTS aus `api/` (dieselbe Regel wie `cli
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,11 +41,27 @@ from photosort.models import (
 
 @dataclass(frozen=True)
 class IncludedPhoto:
-    """EIN zur Endauswahl gehoerendes Foto: `relative_path` ist zugleich Quell- und Zielpfad
-    (der Zielordner spiegelt die Quellstruktur)."""
+    """EIN zur Endauswahl gehoerendes Foto, samt der Felder, die der Export zum Planen braucht.
+
+    `relative_path` ist der QUELLPFAD. `taken_at` ist die bereits kamera-korrigierte Aufnahmezeit
+    (nie `taken_at_original`), `ranked_event_id` die Event-Id der Rangzeile DIESES Laufs oder
+    `None`, wenn das Foto keine hat."""
 
     photo_id: int
     relative_path: str
+    taken_at: datetime
+    ranked_event_id: int | None
+
+
+@dataclass(frozen=True)
+class IncludedSelection:
+    """Die inkludierte Menge MIT der Lauf-Id, aus der ihre Rangzeilen stammen.
+
+    Endauswahl und Events kommen damit aus DEMSELBEN Lauf: ein zweiter Blick auf "den letzten
+    erfolgreichen Lauf" koennte zwischen zwei Abfragen einen anderen treffen."""
+
+    run_id: int | None
+    photos: list[IncludedPhoto]
 
 
 def selection_state_of(
@@ -69,12 +86,13 @@ def selection_state_of(
     )
 
 
-async def included_photos(session: AsyncSession, project_id: int) -> list[IncludedPhoto]:
-    """Die inkludierte Endauswahlmenge eines Projekts, deterministisch nach `photo_id`.
+async def included_photos(session: AsyncSession, project_id: int) -> IncludedSelection:
+    """Die inkludierte Endauswahlmenge eines Projekts samt der Lauf-Id ihrer Rangzeilen.
 
-    `user_count` ist die GLOBALE Nutzerzahl (dieselbe Ableitung wie `api/photos/_reads.py::user_count`),
-    der Vorschlagsbezug der letzte erfolgreiche Kriterien-Lauf. Ohne einen solchen Lauf gibt es
-    weder Vorschlag noch Einigkeit - die Menge ist leer."""
+    Deterministisch nach `photo_id`. `user_count` ist die GLOBALE Nutzerzahl (dieselbe Ableitung
+    wie `api/photos/_reads.py::user_count`), der Vorschlagsbezug der letzte erfolgreiche
+    Kriterien-Lauf. Ohne einen solchen Lauf gibt es weder Vorschlag noch Einigkeit - die Menge
+    ist leer und es gibt keine Lauf-Id."""
     user_count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
     latest_run_id = (
         await session.execute(
@@ -88,7 +106,7 @@ async def included_photos(session: AsyncSession, project_id: int) -> list[Includ
         )
     ).scalar_one_or_none()
     if latest_run_id is None:
-        return []
+        return IncludedSelection(run_id=None, photos=[])
 
     # DIE KANDIDATENMENGE, dieselbe Ableitung wie
     # `api/photos/album_selection.py::album_selection`: vorgeschlagen
@@ -98,7 +116,13 @@ async def included_photos(session: AsyncSession, project_id: int) -> list[Includ
     decision_row = aliased(FinalSelectionDecision)
     candidate_rows = (
         await session.execute(
-            select(Photo.id, Photo.relative_path, ranking.selection_position)
+            select(
+                Photo.id,
+                Photo.relative_path,
+                Photo.taken_at,
+                ranking.selection_position,
+                ranking.event_id,
+            )
             .where(Photo.project_id == project_id)
             .outerjoin(
                 ranking,
@@ -158,6 +182,13 @@ async def included_photos(session: AsyncSession, project_id: int) -> list[Includ
             user_count=user_count,
         )
         if state.included:
-            included.append(IncludedPhoto(photo_id=row.id, relative_path=photo.relative_path))
+            included.append(
+                IncludedPhoto(
+                    photo_id=row.id,
+                    relative_path=photo.relative_path,
+                    taken_at=photo.taken_at,
+                    ranked_event_id=row.event_id,
+                )
+            )
     included.sort(key=lambda entry: entry.photo_id)
-    return included
+    return IncludedSelection(run_id=latest_run_id, photos=included)
