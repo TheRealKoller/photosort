@@ -38,13 +38,15 @@ describe('ExportPhotoList', () => {
     expect(headings[1]).toHaveTextContent('2026-11-02 · 1 Foto')
     expect(screen.getByText('2026-11-01_001.jpg')).toBeVisible()
     expect(screen.getByText('aus Quelle/a.jpg')).toBeVisible()
+    expect(screen.queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(screen.queryByText('Nicht übertragen')).not.toBeInTheDocument()
   })
 
-  it('nennt den Zustand als Wort und zeigt den Fehlertext nur bei gesetztem Fehler', () => {
+  it('nennt den Zustand nur auf nicht kopierten Zeilen und zeigt den Fehlertext nur bei Fehler', () => {
     render(
       <ExportPhotoList
         photos={[
-          photo({ copied: false }),
+          photo(),
           photo({
             destination_path: '2026-11-01/2026-11-01_002.jpg',
             copied: false,
@@ -54,9 +56,9 @@ describe('ExportPhotoList', () => {
       />,
     )
 
-    expect(screen.getAllByText('Nicht übertragen')).toHaveLength(2)
-    expect(screen.getByText('COPY fehlgeschlagen')).toBeVisible()
     expect(screen.queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Nicht übertragen')).toHaveLength(1)
+    expect(screen.getByText('COPY fehlgeschlagen')).toBeVisible()
   })
 
   it('hält feindlichen Fehlertext als Textknoten und legt keinen Link auf eingefrorene Pfade', () => {

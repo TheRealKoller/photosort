@@ -549,9 +549,9 @@ sechs Regeln, die eine nächste Sicht mit derselben Aufgabe wiederverwendet:
 - **Name zuerst, Quelle als `aus …`**: Der Zielname trägt `--text-h` und `font-mono`, die
   Quellzeile steht als Inhalt (nicht als Metadatum) in `--text` — `--text-muted` ist hier
   ausdrücklich nicht verwendet.
-- **Das Zustandswort steht nur außerhalb des kopierten Normalfalls**: `Übertragen` bleibt ruhig,
-  `Nicht übertragen` trägt `font-semibold` und `--text-h`; der Fehlertext steht darunter. Kein
-  Häkchen, kein Symbol, kein Farbkennzeichen als alleiniger Träger.
+- **Das Zustandswort steht nur außerhalb des kopierten Normalfalls**: Auf einer kopierten Zeile
+  steht **kein** Zustandswort; `Nicht übertragen` trägt `font-semibold` und `--text-h`; der
+  Fehlertext steht darunter. Kein Häkchen, kein Symbol, kein Farbkennzeichen als alleiniger Träger.
 - **Gruppierung je Tagesordner** (der Zielpfad hat genau ein `/`), Kopf als `h4` mit
   `font-mono` und `· {n} Fotos`; die Gruppenreihenfolge ist die Serverreihenfolge, nie neu sortiert.
 - **Keine Links auf eingefrorene Pfade**, keine Kappung (`break-all`), keine Trennlinien auf

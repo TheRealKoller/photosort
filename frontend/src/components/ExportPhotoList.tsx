@@ -44,13 +44,9 @@ export function ExportPhotoList({ photos }: { photos: ExportPhotoOut[] }) {
                   {fileName(photo.destination_path)}
                 </p>
                 <p className="break-all font-mono text-sm text-text">aus {photo.source_path}</p>
-                <p
-                  className={
-                    photo.copied ? 'text-sm text-text' : 'text-sm font-semibold text-text-h'
-                  }
-                >
-                  {photo.copied ? 'Übertragen' : 'Nicht übertragen'}
-                </p>
+                {!photo.copied && (
+                  <p className="text-sm font-semibold text-text-h">{'Nicht übertragen'}</p>
+                )}
                 {photo.error !== null && (
                   <p className="break-all text-sm text-text">{photo.error}</p>
                 )}

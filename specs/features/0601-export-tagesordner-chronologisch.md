@@ -327,11 +327,11 @@ steht ausschließlich im Live-Bereich, damit im geöffneten Dialog keine Statusa
   wurde kein Foto geplant.`
 - **Fotozeilen:** Gruppen je Tagesordner (`destination_path` hat genau ein `/`), `h4` mit
   Ordnername `font-mono` plus `· {n} Fotos` (`1 Foto`) in `text-text`; je Foto Zielname
-  (`break-all font-mono text-sm text-text-h`), `aus {source_path}`, Zustandswort `Übertragen`
-  (`text-sm text-text`) oder `Nicht übertragen` (`text-sm font-semibold text-text-h`) mit
-  Fehlertext darunter. Die Kopier-Zeile ist die einzige Stelle mit dem Zustand; die Zählerzeile
-  schließt die Rechnung. Kein Häkchen, kein Symbol, kein Farbkennzeichen, keine Links auf
-  eingefrorene Pfade.
+  (`break-all font-mono text-sm text-text-h`), `aus {source_path}`, und nur auf einer **nicht**
+  kopierten Zeile das Zustandswort `Nicht übertragen` (`text-sm font-semibold text-text-h`) mit
+  Fehlertext darunter. Auf kopierten Zeilen steht **kein** Zustandswort - der Normalfall bleibt
+  ruhig. Die Kopier-Zeile ist die einzige Stelle mit dem Zustand; die Zählerzeile schließt die
+  Rechnung. Kein Häkchen, kein Symbol, kein Farbkennzeichen, keine Links auf eingefrorene Pfade.
 - Pfade brechen um (`break-all`), werden nie gekürzt; kein waagerechtes Scrollen bei 360 px; keine
   Aufklappanimation.
 
@@ -426,15 +426,26 @@ vollständig aus, und `copied` behauptet gegenüber der Oberfläche, ob eine Dat
 
 ### S1 — Der Zielpfad ist ASCII, hat genau einen Trenner und verlässt den Lauf-Ordner nie
 
-**Was gilt:** Jede neu geplante Zeile erfüllt
-`^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{3,}[A-Za-z0-9-]*\.[a-z0-9]{1,5}$`
-— genau ein `/`, kein Segment beginnt mit `.`, kein Segment ist `.` oder `..`, alles ASCII.
+**Was gilt:** Jede neu geplante, **kopierbare** Zeile erfüllt
+`^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{3,}(?:_[A-Za-z0-9-]+)?\.[a-z0-9]{1,5}$`
+— genau ein `/`, kein Segment beginnt mit `.`, kein Segment ist `.` oder `..`, alles ASCII. Der
+optionale `_<Event-Teil>`-Abschnitt ist der einzige Platz für fremden Text im Zielnamen.
 
 **Wofür:** Der Event-Teil ist die einzige Stelle, an der Fremdtext in den Zielpfad gelangt
 (Landmark- und Ortsnamen aus Ortsdatensatz und Vision-Modellantwort, je Teil höchstens 80 Zeichen).
 Roh weitergereicht könnten `..`, `/`, `\`, CR/LF, NUL, Bidi-Overrides oder Homoglyphen aus dem
 Lauf-Ordner herausführen, eine versteckte Datei erzeugen oder einen anderen Namen vortäuschen; auch
 die Endung stammt aus einem Fremdwert (`relative_path`).
+
+**Ausnahme, und nur diese:** Trägt die Quelldatei eine Endung außerhalb `IMAGE_EXTENSIONS`, bleibt
+die Zeile als **geplanter Einzelfehler** im Schnappschuss: `destination_path` ist dann der
+eingefrorene `relative_path`, `copied` bleibt `false`, `error` trägt den festen Satz
+`Die Quelldatei hat eine nicht unterstuetzte Bildendung.`, und die Zeile wird **nie** als
+`Destination` verwendet. **Wofür:** Die geschlossene Endungsmenge ist die Grenze des Bildbestands;
+eine erfundene Endung wäre eine Falschaussage über das Dateiformat, ein Kopierversuch mit fremdem
+Suffix verschöbe den Fehler erst auf den fremden Server. **Bei Verletzung:** Ein solches Suffix
+dürfte als Ziel in den `Destination`-Header gelangen oder die Zeile verschwände aus der
+Rückverfolgbarkeit. In der Praxis ist der Fall durch `worker/scan.py` unerreichbar.
 
 **Gegenmaßnahme:** Fremdtext passiert ausschließlich `export_plan.py::slug`/`event_name_part`
 (NFC → ä/ö/ü/ß ausgeschrieben → feste Tabelle → NFKD ohne kombinierende Zeichen → jede Folge
@@ -663,7 +674,7 @@ Blocks.
 | R5 | `copied` ist `false` bis zum erfolgreichen `COPY`; bei Teilfehler `false` plus `error`, der Lauf endet `success`; Abbruch: kopierte Zeilen `true`, übrige `false`; fatal vor dem ersten `COPY`: alle `false`. |
 | R6 | Im Export-Ordner liegt keine Zuordnungsliste; die Zuordnung lebt ausschließlich in `export_photos` und wird über die API gelesen. |
 | R7 | Migration: `destination_path` = `relative_path` für alle Bestandszeilen (nie NULL); `copied` nur `true` bei `error IS NULL` und Lauf `success`; beide Spalten NOT NULL, `copied` mit `server_default false`; `downgrade` droppt beide. |
-| F1–F7 | Wie im UI/UX-Abschnitt: Auslöser genau bei gesetztem `last_export_run`; Archiv lädt beim Öffnen, filtert auf beendete Läufe, keine Umordnung; Aufklapper nur mit `target_path`, Detail je Lauf genau einmal; Fokus und Überschriftenleiter; drei Warntexte mit Liste als Geschwister; Fotozeilen je Tagesordner; Zustände und Wortlaute exakt. |
+| F1–F7 | Wie im UI/UX-Abschnitt: Auslöser genau bei gesetztem `last_export_run`; Archiv lädt beim Öffnen, filtert auf beendete Läufe, keine Umordnung; Aufklapper nur mit `target_path`, Detail je Lauf genau einmal; Fokus und Überschriftenleiter; drei Warntexte mit Liste als Geschwister; Fotozeilen je Tagesordner, das Zustandswort `Nicht übertragen` nur auf nicht kopierten Zeilen (kopierte tragen keins); Zustände und Wortlaute exakt. |
 
 ### Testebenen
 

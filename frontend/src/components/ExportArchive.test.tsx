@@ -117,18 +117,20 @@ describe('ExportArchive', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveAttribute('aria-controls')
     expect(mockedUseExportRunDetail).toHaveBeenLastCalledWith(1, null)
-    expect(screen.queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(screen.queryByText('2026-11-01_001_Split.jpg')).not.toBeInTheDocument()
 
     await user.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(mockedUseExportRunDetail).toHaveBeenLastCalledWith(1, 1)
-    expect(screen.getByText('Übertragen')).toBeVisible()
+    expect(screen.getByText('2026-11-01_001_Split.jpg')).toBeVisible()
+    expect(screen.queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(screen.queryByText('Nicht übertragen')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Zuordnung ausblenden/ }))
 
     expect(mockedUseExportRunDetail).toHaveBeenLastCalledWith(1, null)
-    expect(screen.queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(screen.queryByText('2026-11-01_001_Split.jpg')).not.toBeInTheDocument()
   })
 
   it('zeigt den Fehlerzusatz eines fehlgeschlagenen Laufs und den Rückfallsatz', () => {

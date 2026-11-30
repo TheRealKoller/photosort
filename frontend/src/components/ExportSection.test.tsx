@@ -228,11 +228,13 @@ describe('ExportSection', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('heading', { level: 2, name: 'Exporte' })).toBeVisible()
     expect(within(dialog).getByText('Abgeschlossen')).toBeVisible()
-    expect(within(dialog).queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('2026-11-01_001.jpg')).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: /Zuordnung anzeigen/ }))
 
-    expect(within(dialog).getByText('Übertragen')).toBeVisible()
+    expect(within(dialog).getByText('2026-11-01_001.jpg')).toBeVisible()
+    expect(within(dialog).queryByText('Übertragen')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Nicht übertragen')).not.toBeInTheDocument()
     expect(mockedUseExportRunDetail).toHaveBeenLastCalledWith(1, 1)
   })
 })
