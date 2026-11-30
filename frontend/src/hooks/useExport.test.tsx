@@ -30,7 +30,7 @@ beforeEach(() => {
     exported_count: 3,
     failed_count: 0,
     error_message: null,
-    failed_photos: [],
+    photos: [],
   })
   vi.mocked(useProjects.useProjectQuery).mockReturnValue({
     data: undefined,

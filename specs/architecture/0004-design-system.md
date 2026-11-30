@@ -1,6 +1,7 @@
 # Design-System
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
+**Nachtrag 2026-11-30 (Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md)):** Das Muster „Eingefrorene Zuordnung sichtbar machen“ hält fest, wie die Ergebnissicht beendete Exporte samt Zielname, Quelle und Zustandswort zeigt; ein Penpot-Entwurf dafür fehlt und ist als Lücke vermerkt.
 **Letzte Aktualisierung:** 2026-11-29 (Spec 0659: Fortschritt am Kalendertag im Album-Entwurf; davor Spec 0621: Herkunft der zählenden Albumstufe in der Leiste bei Bedarf, „Zuordnung mit Herkunft“ als Wörter für eine Modellstufe, Namensnennung einmal je Ansicht, Wortlaut „Noch nicht eingestuft“; davor Spec 0383: Wahl je Tätigkeit über eine gemeinsame Kartenliste, „Betrag je Bild“ als dritter Geldformatter, „Installationsvorgabe“ als Herkunftswort)
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil jeder Eintrag ein Muster oder einen
 Wert festhält, den eine Komponente ohne ihn neu erfinden würde.
@@ -535,3 +536,28 @@ Angemessenes Maß für ein privates Zwei-Nutzer-Projekt, kein Enterprise-Anspruc
 - **Das Bausteinregister der Design-Datei wird von Hand nachgezogen.** Die Seite „Bausteine — Zustände" zeigt die Bausteine mit ihren Ausprägungen und Zuständen in beschrifteten Rastern und macht dort auch die Lücken sichtbar, die die Bibliothek nicht als Baustein führt. Kommt ein Baustein, eine Ausprägung oder ein Zustand hinzu, gehört er dort von Hand ergänzt: Kein Skript erzeugt die Seite, der Rücklese-Abgleich sieht sie per Bauart nicht, und kein Test kann die Design-Datei lesen. Bleibt die Ergänzung aus, ist das Register ab dann unvollständig, **ohne dass irgendwo etwas rot wird** — der einzige Erkennungsweg ist die nächste Sichtprüfung.
 - **Die Gesichtsausschnitt-Kachel (Spec [`0292`](../features/0292-personen-erkennen.md), Spec [`0551`](../features/0551-personenuebersicht-je-projekt.md)) steht noch nicht im Bausteinregister der Design-Datei.** Sie ist im Code verbindlich (Abschnitt „Zusammengesetzte Bausteine“ oben) und wird nach der Regel des vorigen Punkts von Hand auf „Bausteine — Zustände“ übernommen: wählbar 64 px, gewählt mit anliegender Akzentkante, ungedämpft; statisch 96 px ohne Auswahlzustand; dazu je der Zustand „Ausschnitt nicht verfügbar“. Ebenso fehlen dort Zeilenkarte mit Bildfläche und mitlaufende Statusleiste (Spec 0551).
 - **Rückgängig-Hinweis: Zeit und Lage nur hier festgelegt** (Spec 0558). Penpot bildet weder Zeitachse noch Überlagerung ab (Lücken `toastzeit`, `ueberlagerung` im Eintrag `album-entwurf` von `design/penpot/views.json`); die 8 s, das Anhalten und die schwebende Lage gelten aus diesem Dokument, nicht aus dem Brett. Per Tastatur liegt der Hinweis fern vom Fokus — der Fokus bleibt bewusst am Raster. Tragend für Tastaturnutzer ist deshalb der dauerhafte zweite Weg (Gestrichen-Zeile), nicht der Hinweis.
+
+## Muster „Eingefrorene Zuordnung sichtbar machen“ — Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md) / ADR [`0156`](../decisions/0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md)
+
+Der Export zeigt seit dieser Spec erstmals eine **eingefrorene** Zuordnung: Zielname und Quelle
+stehen fest, seit der Lauf geplant wurde, und die Oberfläche rechnet nichts neu. Das Muster trägt
+sechs Regeln, die eine nächste Sicht mit derselben Aufgabe wiederverwendet:
+
+- **Nur beendete Läufe** (`success`, `failed`, `cancelled`) erscheinen in der Zuordnung; ein
+  laufender oder wartender steht ausschließlich im Live-Bereich, damit keine Statusanzeige im
+  Dialog veraltet.
+- **Name zuerst, Quelle als `aus …`**: Der Zielname trägt `--text-h` und `font-mono`, die
+  Quellzeile steht als Inhalt (nicht als Metadatum) in `--text` — `--text-muted` ist hier
+  ausdrücklich nicht verwendet.
+- **Das Zustandswort steht nur außerhalb des kopierten Normalfalls**: `Übertragen` bleibt ruhig,
+  `Nicht übertragen` trägt `font-semibold` und `--text-h`; der Fehlertext steht darunter. Kein
+  Häkchen, kein Symbol, kein Farbkennzeichen als alleiniger Träger.
+- **Gruppierung je Tagesordner** (der Zielpfad hat genau ein `/`), Kopf als `h4` mit
+  `font-mono` und `· {n} Fotos`; die Gruppenreihenfolge ist die Serverreihenfolge, nie neu sortiert.
+- **Keine Links auf eingefrorene Pfade**, keine Kappung (`break-all`), keine Trennlinien auf
+  `--overlay`, keine Aktionen je Lauf.
+- **Der Satz unter der Dialogbeschreibung** sagt dauerhaft, dass spätere Änderungen an Events oder
+  Quelle die Namen nicht ändern; die Oberfläche prüft nichts nach.
+
+Ein Penpot-Entwurf für diese Ansicht fehlt; die Lücke ist in der Design-Datei vermerkt und wird
+nach der Regel des Bausteinregisters von Hand nachgezogen, sobald ein Entwurf entsteht.

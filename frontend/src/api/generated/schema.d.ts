@@ -1627,6 +1627,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Export Runs
+         * @description Jeder Lauf des Projekts, den juengsten zuerst (`started_at desc, id desc`).
+         *
+         *     `ExportRunSummary` wird aus `api/projects.py` importiert, nicht zweitdefiniert: die
+         *     Projektantwort und diese Liste zeigen sonst zwei Formen desselben Laufs. Ein unbekanntes
+         *     Projekt ist `404`, keine leere Liste - sonst waere "Projekt unbekannt" von "kein Export"
+         *     ununterscheidbar.
+         */
+        get: operations["list_export_runs_projects__project_id__exports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/exports/{run_id}": {
         parameters: {
             query?: never;
@@ -1636,8 +1661,10 @@ export interface paths {
         };
         /**
          * Get Export Run
-         * @description Der Lauf samt Fehlerliste je Foto - die Bestätigung DANACH (Anzahl, Zielpfad, Teilfehler).
-         *     Projekt-skopiert: ein Lauf eines anderen Projekts ist `404`, kein Inhalts-Orakel.
+         * @description Der Lauf samt JEDER Zeile, aufsteigend nach `destination_path`.
+         *
+         *     Projekt-skopiert: ein Lauf eines anderen Projekts ist `404` und antwortet wortgleich wie ein
+         *     unbekannter - kein Inhalts-Orakel. DB-only, ohne OpenCloud-Aufruf.
          */
         get: operations["get_export_run_projects__project_id__exports__run_id__get"];
         put?: never;
@@ -3183,12 +3210,22 @@ export interface components {
             /** Quality Incomparable Count */
             quality_incomparable_count: number;
         };
-        /** ExportPhotoErrorOut */
-        ExportPhotoErrorOut: {
+        /**
+         * ExportPhotoOut
+         * @description Eine Zeile des eingefrorenen Schnappschusses: Quellpfad, Zielpfad, Kopierstand, Fehler.
+         *
+         *     `source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten
+         *     symmetrisch, obwohl die Spalte in der Datenbank anders heisst.
+         */
+        ExportPhotoOut: {
+            /** Copied */
+            copied: boolean;
+            /** Destination Path */
+            destination_path: string;
             /** Error */
-            error: string;
-            /** Relative Path */
-            relative_path: string;
+            error: string | null;
+            /** Source Path */
+            source_path: string;
         };
         /** ExportPreviewOut */
         ExportPreviewOut: {
@@ -3197,11 +3234,11 @@ export interface components {
         };
         /**
          * ExportRunDetailOut
-         * @description Der Export-Lauf samt Fehlerliste je Foto - die Bestaetigung DANACH.
+         * @description Der Export-Lauf samt JEDER Zeile - die Bestaetigung DANACH.
          *
          *     Teilfehler enden mit Status `success`: der Lauf hat jedes Foto versucht, und die
-         *     gescheiterten stehen in `failed_photos` neben `failed_count`. `success` ist damit keine
-         *     Aussage "jedes Foto liegt auf OpenCloud". Den Abbruchmerker traegt der Polling-Zustand
+         *     gescheiterten Zeilen tragen `copied=false` und `error`. `success` ist damit keine Aussage
+         *     "jedes Foto liegt auf OpenCloud". Den Abbruchmerker traegt der Polling-Zustand
          *     (`ExportRunSummary.cancel_requested_at`), nicht dieses Detail.
          */
         ExportRunDetailOut: {
@@ -3211,14 +3248,14 @@ export interface components {
             exported_count: number;
             /** Failed Count */
             failed_count: number;
-            /** Failed Photos */
-            failed_photos: components["schemas"]["ExportPhotoErrorOut"][];
             /** Finished At */
             finished_at: string | null;
             /** Id */
             id: number;
             /** Photo Count */
             photo_count: number;
+            /** Photos */
+            photos: components["schemas"]["ExportPhotoOut"][];
             /**
              * Started At
              * Format: date-time
@@ -6549,6 +6586,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_export_runs_projects__project_id__exports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportRunSummary"][];
                 };
             };
             /** @description Validation Error */

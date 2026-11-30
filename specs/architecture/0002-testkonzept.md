@@ -1,6 +1,7 @@
 # Testkonzept
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
+**Nachtrag 2026-11-30 (Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md), ADR [`0156`](../decisions/0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md)):** Der Export plant seinen Zielpfad vor dem ersten Schreibzugriff; die Export-Sektion von Spec 0263 ist in ihren Aussagen zu `Lauf-Ordner/relative_path` und `MKCOL` je Quellordner überholt, und ein neuer Abschnitt „Ein eingefrorener Zielplan“ hält reine Funktion, Permutation, Plan-Commit, Tagesordner, `copied` und die beiden Lesepfade fest.
 **Letzte Aktualisierung:** 2026-11-29 (Story [`#659`](https://github.com/TheRealKoller/photosort/issues/659) — der Tagesstand je Person hängt am Kalendertag: fünf Festlegungen zu Tagesschlüssel, Mengenersatz und idempotentem Einzelweg; davor 2026-11-26: Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md) — ein eingechecktes Vertragsartefakt `backend/openapi.json` und die daraus erzeugten Typen, drei Prüfstufen mit je eigenem Nachführschritt; ältere Einträge stehen in der Git-Historie.)
 **Nachtrag 2026-11-16 (Spec [`0652`](../features/0652-pruefungen-pruefen-die-wirkung.md), ADR [`0148`](../decisions/0148-der-rote-waechtertest-traegt-eine-aussage-oder-eine-form.md)):** Die Repo-Wächter tragen drei Prüfklassen statt einer Formprüfung je Schreibweise; ein Verletzungsbeleg je Invariante und eine maschinelle Bilanz ersetzen die Negativtests (siehe Abschnitt „Repo-Konfiguration & Dokumentation").
 **Nachtrag 2026-11-23 (Spec [`0650`](../features/0650-ci-unter-fuenf-minuten.md), ADR [`0151`](../decisions/0151-ci-unter-fuenf-minuten-shards-mit-einem-aggregator.md)):** Backend und e2e laufen je in Shards; der geforderte Kontext ist der Aggregator, der `needs` auf alle Shards hält, `if: always()` trägt und die Vereinigung bewertet. Die Testmenge bleibt quelltextgleich, die Coverage-Schwelle gilt auf der Vereinigung, und die blockierende Reichweite ist selbst eine Invariante (siehe „Repo-Konfiguration & Dokumentation“).
@@ -2783,10 +2784,55 @@ Die Prüfstack-Erweiterungen dieser Story (geöffneter Dialog in `no-horizontal-
 
 Der Export ist der erste Schreibpfad auf OpenCloud; gemockt wird ausschließlich an der Außenschnittstelle. Drei neue Muster tragen ihn:
 
+
+> **Stand seit Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md)/ADR
+> [`0156`](../decisions/0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md):
+> Punkt 1 und 3 sind in ihrer damaligen Form überholt. Das `COPY`-Ziel ist nicht mehr
+> `Lauf-Ordner/relative_path`, sondern der eingefrorene `destination_path`; `MKCOL` entsteht je
+> **Zieltag** statt je Quellordner; `relative_path` bleibt allein der Quellpfad. Der alte Fall
+> `test_subfolders_get_one_deduplicated_mkcol_each` wurde **ersetzt, nicht angepasst**. Neu ist die
+> Zusage, dass `copied` erst nach einem erfolgreichen `COPY` `true` wird und ein gescheitertes Foto
+> seine Nummer frei lässt.
 1. **Der Fake ist AUFZEICHNEND, nicht nur antwortend.** `RecordingExportClient` (in `test_worker_export.py`) protokolliert je `mkcol` den Zielpfad und je `copy` das Paar `(source_path, dest_url)` — das erste Mal, dass Tests prüfen, *was wohin* geschrieben wird, nicht nur *was* gelesen. Darauf gründen die Integrationstests von `run_export`: genau `n` `COPY` mit Ziel `Lauf-Ordner/relative_path`, je Unterordner genau ein dedupliziertes `MKCOL`, kein Download/Upload/Move, Einzelfehler (Lauf `success`, `failed_count`/Fehlerzeilen korrekt), fatal (`MKCOL`/`resolve_drive` → `failed`), leere Auswahl (kein Lauf), zwei Läufe → zwei Ordner, deterministische Reihenfolge.
 2. **`mkcol`-405-Toleranz ist ein Client-Verhalten.** `mkcol` toleriert `405` (Ordner existiert) und wirft bei jedem anderen Fehlstatus `OpenCloudError` — als Unit-Test gegen `httpx.MockTransport` in `test_opencloud_client.py`, neben dem `Destination`-Header von `copy` und der `..`-Ablehnung.
 3. **Der Schnappschuss überlebt die Quelländerung.** `export_photos.relative_path` ist beim Anlegen des Laufs eingefroren; eine spätere Änderung des Fotos lässt die Zeile unverändert (`test_worker_export.py::test_the_snapshot_survives_a_source_change`), und eine Foto-Löschung setzt `photo_id` auf `NULL` statt die Zeile zu entfernen (`test_models.py`). `final_selection.included_photos` liefert exakt die `included`-Menge und ist mit dem API-Lesepfad geteilt (`test_final_selection.py`).
 
+
+## Ein eingefrorener Zielplan: reine Funktion, Permutation, Commit vor dem ersten Schreibzugriff (`export_plan.py`/`final_selection.py`/`worker/export.py`/`api/export.py`) — neu für Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md) / ADR [`0156`](../decisions/0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md)
+
+1. **Der Plan ist eine reine Funktion mit eigenem Puritätswächter.** `plan_export` bekommt nur
+   Werte (Fotos, Spannen, Eventzeilen) und liefert die geordnete Liste; `test_export_plan.py`
+   prüft `slug`, `event_name_part`, `number_width` und die Pfadform ohne DB, Uhr oder Zufall. Ein
+   Syntaxbaum-Wächter belegt, dass `export_plan.py` weder `photosort.api` noch `photosort.db`/
+   `photosort.models` importiert, und derselbe Test hält fest, dass die drei Exportmodule keinen
+   `logging`-Import bekommen (S9).
+2. **Der Permutationsnachweis ist die Ordnungszusage.** Der Plan wird über alle Permutationen
+   derselben Eingabe gebildet und muss dieselbe `destination_path`-Liste liefern; zusätzlich läuft
+   ein Fall mit invertierten `photo_id`s, damit nicht die Id die Reihenfolge entscheidet. Die
+   Sortierung ist `(taken_at, relative_path)` je Zieltag, die Nummer zählt über Eventwechsel
+   hinweg.
+3. **Der Plan wird committet, bevor der erste Schreibzugriff läuft.** Der Fake zeichnet
+   `mkcol`/`copy` auf; ein fataler `MKCOL`-Fehler lässt alle `ExportPhoto`-Zeilen mit
+   `destination_path` und `copied=false` stehen (`test_worker_export.py`). Ein mittleres Foto, das
+   scheitert, hinterlässt `001`, `003`; die Nummern werden nicht neu vergeben.
+4. **Tagesordner statt Quellspiegel.** Je Zieltag genau ein `MKCOL`, aufsteigend, nach Wurzel und
+   Lauf-Ordner; ein Tag, dessen einziges Foto scheitert, behält seinen Ordner. Der alte
+   Quellspiegel-Test existiert nicht mehr.
+5. **`copied` unterscheidet „geplant" von „kopiert".** Erfolg → `true`; Fehlschlag → `false` und
+   `error`; Abbruch nach zwei Fotos → die ersten beiden `true`, das dritte `false`; eine Zeile mit
+   `copied=true` **und** `error` entsteht nie. Ein Syntaxbaum-Wächter hält fest, dass nur
+   `worker/export.py` `destination_path` schreibt.
+6. **Die Lesepfade liefern die eingefrorene Zuordnung vollständig.** `ORDER BY destination_path`,
+   `source_path` aus dem eingefrorenen `relative_path`, `failed_photos` existiert nicht mehr; die
+   Liste ist `started_at desc, id desc` und `404` bei unbekanntem Projekt. `IncludedSelection`
+   (Lauf-Id, `taken_at`, `ranked_event_id`) wird in `test_final_selection.py` geprüft.
+
+Beim Dialog-/Aufklapp-Muster gilt: die Zuordnung eines Laufs wird **erst beim ersten Aufklappen**
+geladen und danach aus dem Cache bedient (beendete Läufe sind unveränderlich); die Serverreihenfolge
+bleibt unverändert, gruppiert wird nur je Tagesordner. Die Postgres-DDL dieser Revision ist eine
+**Grenze**, kein neues Muster: `upgrade()` enthält Datenschritte, die `create_mock_engine` nicht
+rendert; der Boolean-Default und der Backfill werden über den SQLite-Migrationstest und den
+Compose-Smoke abgesichert.
 Bewusst nicht automatisiert bleibt der echte OpenCloud-`COPY`/`MKCOL` gegen die reale Instanz (ungepinntes Rolling-Image) und die Byte-Gleichheit Original↔Kopie — das ist manueller Smoke-Test vor Merge; die Socket-Sperre bleibt unangetastet.
 
 ## Wertgleiches Erbe zwischen Fassungen per Objektidentität, Tabellendifferenz als geschlossene Menge und eine Gate-Regel als Datenvertrag (`eye_mapping.py`/`classification_comparison.py`) — neu für Spec [`0622`](../features/0622-eye-uebersetzung-v3.md) / ADR [`0141`](../decisions/0141-eye-uebersetzung-v3-definierende-signale-support.md)
