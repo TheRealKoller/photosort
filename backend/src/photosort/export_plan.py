@@ -202,9 +202,10 @@ def companions_of(photo_relative_path: str, folder_file_names: Iterable[str]) ->
 
     Drei Restformen hinter dem zeichengenauen Stamm: `.<R>` mit `R` aus `RAW_EXTENSIONS` ist ein
     RAW-Partner; `.<R>.xmp` ist eine Bearbeitungsdatei nur bei exakt gefundenem `<Stamm>.<R>`;
-    `.xmp` nur bei mindestens einem RAW-Partner. Rueckgabe: RAW nach Name, dann Sidecars nach
-    Name. Eine Fotoendung ausserhalb `IMAGE_EXTENSIONS` liefert nichts, weil solche Zeilen gar
-    nicht kopiert werden."""
+    `.xmp` nur bei mindestens einem RAW-Partner. Die Endungen werden - wie die RAW-Endungen - nur
+    ASCII-kleingeschrieben verglichen; Stamm und `R` bleiben zeichengenau. Rueckgabe: RAW nach
+    Name, dann Sidecars nach Name. Eine Fotoendung ausserhalb `IMAGE_EXTENSIONS` liefert nichts,
+    weil solche Zeilen gar nicht kopiert werden."""
     parts = _name_parts(photo_relative_path.rsplit("/", 1)[-1])
     if parts is None or parts[1] not in IMAGE_EXTENSIONS:
         return []
@@ -231,10 +232,14 @@ def companions_of(photo_relative_path: str, folder_file_names: Iterable[str]) ->
         if not candidate.startswith(prefix):
             continue
         rest = candidate[len(stem) :]
-        if rest == ".xmp":
+        lowered = rest.translate(_ASCII_LOWER)
+        if not lowered.endswith(".xmp"):
+            continue
+        raw_part = rest[1:-4]
+        if raw_part == "" and lowered == ".xmp":
             if raws:
                 sidecars.append(candidate)
-        elif rest.endswith(".xmp") and rest[1:-4] in raw_spellings:
+        elif raw_part in raw_spellings:
             sidecars.append(candidate)
     sidecars.sort()
 

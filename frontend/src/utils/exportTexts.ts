@@ -66,7 +66,8 @@ export function exportRawSummary(run: {
     return 'Ohne RAW-Dateien'
   }
   if (run.raw_count > 0) {
-    return `${run.raw_exported_count} von ${run.raw_count} RAW-Dateien mitgenommen`
+    const target = run.raw_count === 1 ? '1 RAW-Datei' : `${run.raw_count} RAW-Dateien`
+    return `${run.raw_exported_count} von ${target} mitgenommen`
   }
   if (run.status === 'success') {
     return 'Mit RAW-Dateien — keine gefunden'

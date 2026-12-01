@@ -443,6 +443,26 @@ class TestCompanionsOf:
             ),
             pytest.param(
                 "IMG_1.jpg",
+                ["IMG_1.CR2", "IMG_1.CR2.XMP", "IMG_1.XMP"],
+                [
+                    ("raw", "IMG_1.CR2"),
+                    ("sidecar", "IMG_1.CR2.XMP"),
+                    ("sidecar", "IMG_1.XMP"),
+                ],
+                id="xmp-endung-ohne-grossschreibung",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.Cr2", "IMG_1.Cr2.Xmp", "IMG_1.Xmp"],
+                [
+                    ("raw", "IMG_1.Cr2"),
+                    ("sidecar", "IMG_1.Cr2.Xmp"),
+                    ("sidecar", "IMG_1.Xmp"),
+                ],
+                id="gemischte-schreibweise-der-xmp-endung",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
                 ["IMG_1.NEF", "IMG_1.CR2", "IMG_1.ARW"],
                 [("raw", "IMG_1.ARW"), ("raw", "IMG_1.CR2"), ("raw", "IMG_1.NEF")],
                 id="mehrere-raw-varianten-nach-name",

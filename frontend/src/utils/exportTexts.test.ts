@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  exportRawSummary,
   exportStatusTag,
+  failedCompanionsTitle,
   failedCounterSuffix,
   failedPhotosTitle,
   photoCountLabel,
+  rawFileCountLabel,
 } from './exportTexts'
 
 describe('exportTexts', () => {
@@ -28,5 +31,65 @@ describe('exportTexts', () => {
     expect(exportStatusTag('success')).toEqual({ status: 'success', label: 'Abgeschlossen' })
     expect(exportStatusTag('failed')).toEqual({ status: 'failed', label: 'Fehlgeschlagen' })
     expect(exportStatusTag('cancelled')).toEqual({ status: 'cancelled', label: 'Abgebrochen' })
+  })
+})
+
+describe('exportTexts: RAW-Zeile', () => {
+  it('nennt die RAW-Zahl in Einzahl und Mehrzahl', () => {
+    expect(rawFileCountLabel(0)).toBe('keine RAW-Dateien')
+    expect(rawFileCountLabel(1)).toBe('1 RAW-Datei')
+    expect(rawFileCountLabel(12)).toBe('12 RAW-Dateien')
+  })
+
+  it('setzt die RAW-Zeile aus Wahl, Zählern und Zustand zusammen', () => {
+    expect(
+      exportRawSummary({
+        include_raw: false,
+        raw_count: 0,
+        raw_exported_count: 0,
+        status: 'success',
+      }),
+    ).toBe('Ohne RAW-Dateien')
+    expect(
+      exportRawSummary({
+        include_raw: true,
+        raw_count: 3,
+        raw_exported_count: 2,
+        status: 'success',
+      }),
+    ).toBe('2 von 3 RAW-Dateien mitgenommen')
+    expect(
+      exportRawSummary({
+        include_raw: true,
+        raw_count: 1,
+        raw_exported_count: 1,
+        status: 'success',
+      }),
+    ).toBe('1 von 1 RAW-Datei mitgenommen')
+    expect(
+      exportRawSummary({
+        include_raw: true,
+        raw_count: 0,
+        raw_exported_count: 0,
+        status: 'success',
+      }),
+    ).toBe('Mit RAW-Dateien — keine gefunden')
+    expect(
+      exportRawSummary({
+        include_raw: true,
+        raw_count: 0,
+        raw_exported_count: 0,
+        status: 'cancelled',
+      }),
+    ).toBe('Mit RAW-Dateien')
+  })
+
+  it('nennt Begleitdateien in beiden Zahlformen', () => {
+    expect(failedCompanionsTitle(1)).toBe(
+      '1 RAW- oder Bearbeitungsdatei konnte nicht übertragen werden',
+    )
+    expect(failedCompanionsTitle(2)).toBe(
+      '2 RAW- oder Bearbeitungsdateien konnten nicht übertragen werden',
+    )
   })
 })
