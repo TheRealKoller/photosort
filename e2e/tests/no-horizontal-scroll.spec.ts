@@ -31,6 +31,13 @@ import {
 } from '../lib/demo.ts'
 import { expect, test } from '../lib/fixtures.ts'
 
+test.use({
+  expectedServerErrors: [
+    // Der Pruefstack laeuft ohne OpenCloud; die RAW-Vorschau der Endauswahl antwortet fail-closed.
+    { urlPattern: /\/api\/projects\/\d+\/export-preview\/raw$/, status: 503 },
+  ],
+})
+
 /** Mindesthoehe des Inhaltsbereichs, ab der eine Route als "traegt wirklich Inhalt" gilt. */
 const MIN_CONTENT_HEIGHT = 200
 /** Subpixel-Toleranz: Chromium meldet Bruchteile, ein Ueberstand ist immer deutlich groesser. */
