@@ -19,14 +19,18 @@ import photosort
 from photosort.events import EventSpan
 from photosort.export_plan import (
     EVENT_NAME_PART_MAX_LENGTH,
+    RAW_EXTENSIONS,
     UNSUPPORTED_EXTENSION_ERROR,
     EventFacts,
     ExportEntry,
+    companions_of,
     event_name_part,
     number_width,
+    plan_companions,
     plan_export,
     slug,
 )
+from photosort.opencloud.client import IMAGE_EXTENSIONS
 
 T0 = datetime(2026, 11, 1, 10, 0)
 DAY = "2026-11-01"
@@ -415,6 +419,246 @@ class TestPlanExport:
             assert all(
                 not segment.startswith(".") for segment in planned.destination_path.split("/")
             )
+
+
+class TestRawExtensions:
+    def test_the_raw_set_is_exactly_the_eight_documented_suffixes(self) -> None:
+        assert RAW_EXTENSIONS == {".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".dng"}
+
+    def test_raw_and_image_suffixes_stay_disjoint(self) -> None:
+        """Ein Partner traegt eine Endung, die der Scan NIE als eigenes Foto aufnimmt - sonst
+        stuende dieselbe Datei zugleich als Foto und als Begleitdatei im Lauf."""
+        assert RAW_EXTENSIONS.isdisjoint(IMAGE_EXTENSIONS)
+
+
+class TestCompanionsOf:
+    @pytest.mark.parametrize(
+        ("photo", "file_names", "expected"),
+        [
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.CR2", "IMG_1.CR2.xmp", "IMG_1.xmp"],
+                [("raw", "IMG_1.CR2"), ("sidecar", "IMG_1.CR2.xmp"), ("sidecar", "IMG_1.xmp")],
+                id="alle-drei-restformen",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.NEF", "IMG_1.CR2", "IMG_1.ARW"],
+                [("raw", "IMG_1.ARW"), ("raw", "IMG_1.CR2"), ("raw", "IMG_1.NEF")],
+                id="mehrere-raw-varianten-nach-name",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.DNG", "IMG_1.CR2", "IMG_1.DNG.xmp", "IMG_1.CR2.xmp", "IMG_1.xmp"],
+                [
+                    ("raw", "IMG_1.CR2"),
+                    ("raw", "IMG_1.DNG"),
+                    ("sidecar", "IMG_1.CR2.xmp"),
+                    ("sidecar", "IMG_1.DNG.xmp"),
+                    ("sidecar", "IMG_1.xmp"),
+                ],
+                id="erst-raw-dann-sidecars-je-nach-name",
+            ),
+            pytest.param(
+                "a.b.jpg",
+                ["a.b.CR2", "a.CR2", "a.b.xmp"],
+                [("raw", "a.b.CR2"), ("sidecar", "a.b.xmp")],
+                id="stamm-mit-punkt",
+            ),
+            pytest.param(
+                "IMG_1.JPG",
+                ["IMG_1.cr2", "IMG_1.Cr2"],
+                [("raw", "IMG_1.Cr2"), ("raw", "IMG_1.cr2")],
+                id="fotoendung-ohne-grossschreibung-und-schreibweise-bleibt",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.mov", "IMG_1.mp4", "IMG_1.tif", "IMG_1.CR2.bak", "IMG_1.jpeg"],
+                [],
+                id="nie-begleiter",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.xmp"],
+                [],
+                id="xmp-ohne-raw",
+            ),
+            pytest.param(
+                "IMG_1.gif",
+                ["IMG_1.CR2", "IMG_1.xmp"],
+                [],
+                id="fotoendung-ausserhalb-der-bildendungen",
+            ),
+            pytest.param("ohne_endung", ["ohne_endung.CR2"], [], id="foto-ohne-endung"),
+            pytest.param("IMG_1.jpg", ["img_1.CR2"], [], id="stamm-zeichengenau"),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.CR2", "IMG_1.cr2.xmp"],
+                [("raw", "IMG_1.CR2")],
+                id="sidecar-nur-bei-exakt-demselben-raw-namen",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.CR2", "IMG_1.CR2.xmp"],
+                [("raw", "IMG_1.CR2"), ("sidecar", "IMG_1.CR2.xmp")],
+                id="sidecar-bei-exaktem-raw-namen",
+            ),
+            pytest.param(
+                "IMG_1.jpg",
+                ["IMG_1.DNG", "IMG_1.CR2.xmp"],
+                [("raw", "IMG_1.DNG")],
+                id="cr2-sidecar-ohne-cr2-partner",
+            ),
+            pytest.param("IMG_1.jpg", ["IMG_1."], [], id="leerer-rest"),
+            pytest.param("IMG_1.jpg", ["IMG_1..CR2"], [], id="rest-mit-fuehrendem-punkt"),
+            pytest.param("IMG_1.jpg", ["IMG_1.CR2 "], [], id="rest-mit-leerzeichen"),
+        ],
+    )
+    def test_the_three_rest_forms(
+        self, photo: str, file_names: list[str], expected: list[tuple[str, str]]
+    ) -> None:
+        found = companions_of(photo, file_names)
+
+        assert [(companion.kind, companion.name) for companion in found] == expected
+
+    @pytest.mark.parametrize(
+        "hostile",
+        [
+            "..",
+            "a/b",
+            "%2e%2e",
+            "IMG_1\\CR2",
+            "IMG_1.CR2\r\n",
+            "IMG_1\x00.CR2",
+            "IMG_1\u202eCR2",
+            "IMG_1\u200bCR2",
+            "IMG_1.СR2",
+            "IMG_1.CR2/../evil",
+            "IMG_1.CR2.bak",
+            "IMG_1...xmp",
+        ],
+    )
+    def test_a_hostile_listing_name_is_never_a_companion(self, hostile: str) -> None:
+        assert companions_of("IMG_1.jpg", [hostile]) == []
+
+    def test_the_name_from_the_listing_is_returned_unchanged(self) -> None:
+        found = companions_of("IMG_1.jpg", ["IMG_1.Cr2"])
+
+        assert [companion.name for companion in found] == ["IMG_1.Cr2"]
+
+
+class TestPlanCompanions:
+    def test_each_companion_gets_the_photo_destination_with_its_own_rest(self) -> None:
+        plan = plan_export([entry(1, "Tag1/IMG_1.jpg")], [], [])
+
+        companions = plan_companions(plan, {"Tag1": ["IMG_1.CR2", "IMG_1.CR2.xmp", "IMG_1.xmp"]})
+
+        assert [
+            (companion.kind, companion.relative_path, companion.destination_path)
+            for companion in companions
+        ] == [
+            ("raw", "Tag1/IMG_1.CR2", f"{DAY}/{DAY}_001.CR2"),
+            ("sidecar", "Tag1/IMG_1.CR2.xmp", f"{DAY}/{DAY}_001.CR2.xmp"),
+            ("sidecar", "Tag1/IMG_1.xmp", f"{DAY}/{DAY}_001.xmp"),
+        ]
+        assert {companion.photo_id for companion in companions} == {1}
+
+    def test_a_photo_directly_in_the_root_keeps_its_bare_relative_path(self) -> None:
+        plan = plan_export([entry(1, "IMG_1.jpg")], [], [])
+
+        companions = plan_companions(plan, {"": ["IMG_1.CR2"]})
+
+        assert [companion.relative_path for companion in companions] == ["IMG_1.CR2"]
+        assert [companion.destination_path for companion in companions] == [f"{DAY}/{DAY}_001.CR2"]
+
+    def test_a_planned_error_row_gets_no_companions(self) -> None:
+        plan = plan_export([entry(1, "a.gif")], [], [])
+
+        assert plan_companions(plan, {"": ["a.CR2", "a.xmp"]}) == []
+
+    def test_two_photos_with_the_same_stem_each_get_their_own_copy(self) -> None:
+        plan = plan_export(
+            [entry(1, "IMG_1.jpg", T0), entry(2, "IMG_1.heic", T0.replace(minute=1))],
+            [],
+            [],
+        )
+
+        companions = plan_companions(plan, {"": ["IMG_1.CR2"]})
+
+        assert [(companion.photo_id, companion.destination_path) for companion in companions] == [
+            (1, f"{DAY}/{DAY}_001.CR2"),
+            (2, f"{DAY}/{DAY}_002.CR2"),
+        ]
+        # Zwei Fotos, zwei Kopien: dasselbe RAW wird zweimal uebertragen und zweimal gezaehlt.
+        assert len(companions) == 2
+
+    def test_the_same_name_in_two_folders_reads_its_own_folder_listing(self) -> None:
+        plan = plan_export(
+            [entry(1, "Tag1/img.jpg", T0), entry(2, "Tag2/img.jpg", T0.replace(minute=1))],
+            [],
+            [],
+        )
+
+        companions = plan_companions(plan, {"Tag1": ["img.CR2"], "Tag2": ["img.CR2", "img.xmp"]})
+
+        assert [
+            (companion.kind, companion.relative_path, companion.destination_path)
+            for companion in companions
+        ] == [
+            ("raw", "Tag1/img.CR2", f"{DAY}/{DAY}_001.CR2"),
+            ("raw", "Tag2/img.CR2", f"{DAY}/{DAY}_002.CR2"),
+            ("sidecar", "Tag2/img.xmp", f"{DAY}/{DAY}_002.xmp"),
+        ]
+
+    def test_companions_follow_their_photo_in_plan_order(self) -> None:
+        plan = plan_export([entry(1, "a.jpg", T0), entry(2, "b.jpg", T0.replace(minute=1))], [], [])
+
+        companions = plan_companions(plan, {"": ["a.DNG", "a.xmp", "b.CR2", "b.CR2.xmp"]})
+
+        assert [companion.photo_id for companion in companions] == [1, 1, 2, 2]
+        assert [companion.kind for companion in companions] == [
+            "raw",
+            "sidecar",
+            "raw",
+            "sidecar",
+        ]
+
+    def test_all_destinations_of_the_run_stay_pairwise_distinct_and_safe(self) -> None:
+        plan = plan_export(
+            [entry(1, "IMG_1.jpg", T0), entry(2, "IMG_1.heic", T0.replace(minute=1))],
+            [],
+            [],
+        )
+        companions = plan_companions(plan, {"": ["IMG_1.CR2", "IMG_1.CR2.xmp", "IMG_1.xmp"]})
+
+        destinations = [planned.destination_path for planned in plan] + [
+            companion.destination_path for companion in companions
+        ]
+
+        assert len(set(destinations)) == len(destinations)
+        for destination in destinations:
+            assert destination.count("/") == 1
+            assert re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[A-Za-z0-9_.-]+", destination)
+
+    def test_the_worst_case_destination_name_stays_within_236_bytes(self) -> None:
+        long_name = "ü" * 80
+        plan = plan_export(
+            [entry(1, "a.jpg", T0, ranked_event_id=1)],
+            [],
+            [facts(1, place_kind="landmark", landmark_name=long_name, place_name=long_name)],
+        )
+
+        companions = plan_companions(plan, {"": ["a.DNG", "a.DNG.xmp"]})
+
+        assert len(companions) == 2
+        for companion in plan_companions(plan, {"": ["a.DNG", "a.DNG.xmp"]}):
+            file_name = companion.destination_path.split("/", 1)[1]
+            assert len(file_name.encode("ascii")) <= 236
+
+    def test_a_folder_without_a_listing_entry_yields_nothing(self) -> None:
+        plan = plan_export([entry(1, "Tag1/a.jpg")], [], [])
+
+        assert plan_companions(plan, {}) == []
 
 
 SRC_DIR = Path(photosort.__file__).resolve().parent

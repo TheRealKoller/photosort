@@ -10,18 +10,33 @@ Event-Zugehoerigkeit aus `events.event_containing` (die Enthaltensein-Stufe, NIC
 
 SICHERHEIT: Der Event-Teil ist der einzige fremd erzeugte Text im Zielpfad. Er passiert
 ausschliesslich `slug`; ein Zielpfad enthaelt danach nur `[A-Za-z0-9_.-]` und genau ein `/`.
+
+BEGLEITZEILEN: `companions_of` sieht nur den Fotopfad und die Namen DESSELBEN Elternordners -
+ein fremder Ordner kann strukturell kein Partner sein. `plan_companions` bildet das Ziel aus dem
+Foto-Zielpfad plus dem gematchten Rest der Quelle; der Listing-Name fliesst nie als Ganzes ein.
+Bei Verletzung stuende eine fremde Datei unter einem Album-Namen.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal
 
 from photosort.events import EventSpan, calendar_day, event_containing
 from photosort.opencloud.client import IMAGE_EXTENSIONS
+
+# Die RAW-Endungen des Partnermodus - eine GESCHLOSSENE Menge, unabhaengig von
+# `IMAGE_EXTENSIONS` (Disjunktheit haelt ein Test fest). Verglichen wird ausschliesslich
+# ASCII-kleingeschrieben; der Name aus dem Listing behaelt seine Schreibweise im Zielrest.
+RAW_EXTENSIONS = {".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".dng"}
+
+# Die Art einer Begleitzeile. `photo` kommt hier nicht vor: eine Begleitzeile ist immer `raw`
+# oder `sidecar`.
+CompanionKind = Literal["raw", "sidecar"]
 
 # Obergrenze des Event-Teils nach dem Slug. ASCII heisst Zeichen = Byte; zusammen mit Tag,
 # Nummer und Endung bleibt jeder Zielname unter der 255-Byte-Grenze eines WebDAV-Segments.
@@ -102,6 +117,27 @@ class PlannedPhoto:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class Companion:
+    """Ein Treffer im Elternordner: Art und NAME aus dem Listing, unveraendert.
+
+    Der Name wird nie als Ganzes zum Zielbaustein - `plan_companions` nimmt nur den gematchten
+    Rest hinter dem Stamm."""
+
+    kind: CompanionKind
+    name: str
+
+
+@dataclass(frozen=True)
+class PlannedCompanion:
+    """Eine geplante Begleitzeile: Quelle aus dem Listing, Ziel unter dem Namen ihres Fotos."""
+
+    photo_id: int
+    kind: CompanionKind
+    relative_path: str
+    destination_path: str
+
+
 def slug(value: str) -> str:
     """Ein fremder Name auf `[A-Za-z0-9-]` - die EINZIGE Uebergangsstelle in den Zielpfad.
 
@@ -143,12 +179,101 @@ def number_width(photo_count: int) -> int:
 
 def _extension(relative_path: str) -> str | None:
     """Die Endung der Quelle, ASCII-kleingeschrieben - `None` ausserhalb `IMAGE_EXTENSIONS`."""
-    name = relative_path.rsplit("/", 1)[-1]
+    parts = _name_parts(relative_path.rsplit("/", 1)[-1])
+    if parts is None:
+        return None
+    extension = parts[1]
+    return extension if extension in IMAGE_EXTENSIONS else None
+
+
+def _name_parts(name: str) -> tuple[str, str] | None:
+    """`(Stamm, ".endung")` eines Dateinamens oder `None` ohne Stamm und Endung.
+
+    Der Stamm ist der Name ohne die LETZTE Endung, zeichengenau. Die Endung wird nur fuer den
+    Vergleich ASCII-kleingeschrieben; die Schreibweise der Quelle bleibt erhalten."""
     stem, dot, suffix = name.rpartition(".")
     if not stem or not dot or not suffix:
         return None
-    extension = f".{suffix.translate(_ASCII_LOWER)}"
-    return extension if extension in IMAGE_EXTENSIONS else None
+    return stem, f".{suffix.translate(_ASCII_LOWER)}"
+
+
+def companions_of(photo_relative_path: str, folder_file_names: Iterable[str]) -> list[Companion]:
+    """Die Begleitdateien EINES Fotos aus den Namen seines Elternordners.
+
+    Drei Restformen hinter dem zeichengenauen Stamm: `.<R>` mit `R` aus `RAW_EXTENSIONS` ist ein
+    RAW-Partner; `.<R>.xmp` ist eine Bearbeitungsdatei nur bei exakt gefundenem `<Stamm>.<R>`;
+    `.xmp` nur bei mindestens einem RAW-Partner. Rueckgabe: RAW nach Name, dann Sidecars nach
+    Name. Eine Fotoendung ausserhalb `IMAGE_EXTENSIONS` liefert nichts, weil solche Zeilen gar
+    nicht kopiert werden."""
+    parts = _name_parts(photo_relative_path.rsplit("/", 1)[-1])
+    if parts is None or parts[1] not in IMAGE_EXTENSIONS:
+        return []
+    stem = parts[0]
+    prefix = f"{stem}."
+    names = list(folder_file_names)
+
+    raws: list[tuple[str, str]] = []
+    for candidate in names:
+        if not candidate.startswith(prefix):
+            continue
+        raw_suffix = candidate[len(stem) + 1 :]
+        if (
+            raw_suffix.isascii()
+            and "." not in raw_suffix
+            and f".{raw_suffix.translate(_ASCII_LOWER)}" in RAW_EXTENSIONS
+        ):
+            raws.append((candidate, raw_suffix))
+    raws.sort()
+
+    raw_spellings = {raw_suffix for _name, raw_suffix in raws}
+    sidecars: list[str] = []
+    for candidate in names:
+        if not candidate.startswith(prefix):
+            continue
+        rest = candidate[len(stem) :]
+        if rest == ".xmp":
+            if raws:
+                sidecars.append(candidate)
+        elif rest.endswith(".xmp") and rest[1:-4] in raw_spellings:
+            sidecars.append(candidate)
+    sidecars.sort()
+
+    return [Companion(kind="raw", name=name) for name, _raw_suffix in raws] + [
+        Companion(kind="sidecar", name=name) for name in sidecars
+    ]
+
+
+def plan_companions(
+    photos: Iterable[PlannedPhoto],
+    folder_file_names: Mapping[str, Iterable[str]],
+) -> list[PlannedCompanion]:
+    """Alle Begleitzeilen in Planreihenfolge - je Foto zuerst RAW, dann Bearbeitungsdateien.
+
+    Eine Zeile mit geplantem Fehler bekommt keine Begleitdatei. Das Ziel ist
+    `<Zielpfad des Fotos ohne Endung><Rest der Quelle>`; aus dem Listing fliesst nur der gematchte
+    Rest ein, nie der Name als Ganzes. `folder_file_names` ist der Inhalt des Elternordners, wie
+    `export_source.list_parent_folders` ihn liefert."""
+    planned: list[PlannedCompanion] = []
+    for photo in photos:
+        if photo.error is not None:
+            continue
+        parent, _separator, name = photo.relative_path.rpartition("/")
+        matches = companions_of(photo.relative_path, folder_file_names.get(parent, ()))
+        if not matches:
+            continue
+        stem = name.rsplit(".", 1)[0]
+        destination_base = photo.destination_path.rsplit(".", 1)[0]
+        relative_prefix = f"{parent}/" if parent else ""
+        for match in matches:
+            planned.append(
+                PlannedCompanion(
+                    photo_id=photo.photo_id,
+                    kind=match.kind,
+                    relative_path=f"{relative_prefix}{match.name}",
+                    destination_path=f"{destination_base}{match.name[len(stem) :]}",
+                )
+            )
+    return planned
 
 
 def plan_export(
