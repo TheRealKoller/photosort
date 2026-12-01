@@ -1,6 +1,6 @@
 # 0600 - RAW-Dateien beim Export der Endauswahl mitnehmen
 
-**Status:** Accepted
+**Status:** Implemented ([PR #679](https://github.com/TheRealKoller/photosort/pull/679))
 **Erstellt:** 2026-12-01
 **Bezug:** [Issue #600](https://github.com/TheRealKoller/PhotoSort/issues/600)
 **Umfang:** leicht über dem Richtwert, weil vier Konsultationen (Architektur, UI/UX, Security, Test)
