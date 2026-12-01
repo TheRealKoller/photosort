@@ -554,6 +554,10 @@ sechs Regeln, die eine nächste Sicht mit derselben Aufgabe wiederverwendet:
   Fehlertext steht darunter. Kein Häkchen, kein Symbol, kein Farbkennzeichen als alleiniger Träger.
 - **Gruppierung je Tagesordner** (der Zielpfad hat genau ein `/`), Kopf als `h4` mit
   `font-mono` und `· {n} Fotos`; die Gruppenreihenfolge ist die Serverreihenfolge, nie neu sortiert.
+  Zähler im Gruppenkopf zählen nur Fotos; bei RAW-Zeilen folgt `· {m} RAW-Dateien`.
+- **Die Art einer Begleitzeile steht als Wort unter dem Zielnamen**, nur außerhalb des
+  Normalfalls (`RAW-Datei`/`Bearbeitungsdatei`); Fotozeilen tragen kein Art-Wort, kein Symbol und
+  keine Einrückung.
 - **Keine Links auf eingefrorene Pfade**, keine Kappung (`break-all`), keine Trennlinien auf
   `--overlay`, keine Aktionen je Lauf.
 - **Der Satz unter der Dialogbeschreibung** sagt dauerhaft, dass spätere Änderungen an Events oder

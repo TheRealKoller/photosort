@@ -29,6 +29,7 @@ export type ExportRunSummary = components['schemas']['ExportRunSummary']
 export type ExportPhotoOut = components['schemas']['ExportPhotoOut']
 export type ExportRunDetailOut = components['schemas']['ExportRunDetailOut']
 export type ExportPreviewOut = components['schemas']['ExportPreviewOut']
+export type ExportRawPreviewOut = components['schemas']['ExportRawPreviewOut']
 
 export type OperationKind = components['schemas']['OperationKind']
 export type OperationOut = components['schemas']['OperationOut']

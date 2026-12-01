@@ -1,8 +1,13 @@
-"""Der Export der Endauswahl nach OpenCloud - Preview, Ausloeser, Detail und Archiv-Liste.
+"""Der Export der Endauswahl nach OpenCloud - Vorschau, Ausloeser, Detail und Archiv-Liste.
 
-Anzahl VORHER (`export-preview`, synchron), 202 + Polling WAEHREND (`export`, der Ausloeser),
-die eingefrorene Zuordnung DANACH (`exports/{run_id}`) und alle Laeufe des Projekts
-(`exports`). Dazu `ProjectOut.last_export_run` fuer den Polling-Zustand (Muster `last_scan`).
+Anzahl VORHER (`export-preview` und `export-preview/raw`, synchron), 202 + Polling WAEHREND
+(`export`, der Ausloeser), die eingefrorene Zuordnung DANACH (`exports/{run_id}`) und alle Laeufe
+des Projekts (`exports`). Dazu `ProjectOut.last_export_run` fuer den Polling-Zustand (Muster
+`last_scan`).
+
+Die FOTOZAHL haengt nie an OpenCloud: `export-preview` bleibt ohne Netzzugriff. Die RAW-Zahl ist
+ein eigener Endpunkt, damit ein unerreichbarer Space nur sie ausfallen laesst (`503` mit festem
+Satz, nie ein Teilzaehler). Den Space liest und prueft ausschliesslich `export_source.py`.
 
 SICHERHEIT: Der Torwaechter haengt am ROUTER, nicht am Endpunkt - und genau das ist hier
 moeglich, weil KEIN Endpunkt dieses Routers das `User`-Objekt selbst braucht. Der Ausloeser nimmt
@@ -20,40 +25,66 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from photosort.api.deps import JobEnqueuer, get_current_user, get_job_enqueuer, get_session
+from photosort.api.deps import (
+    JobEnqueuer,
+    get_current_user,
+    get_job_enqueuer,
+    get_opencloud_client,
+    get_session,
+)
 from photosort.api.projects import ExportRunSummary
 from photosort.api.responses import TriggerQueuedOut
+from photosort.export_plan import companions_of, parent_folder
+from photosort.export_source import list_parent_folders, resolve_project_drive
 from photosort.final_selection import included_photos
-from photosort.models import ExportPhoto, ExportRun, ExportRunStatus, Project
+from photosort.models import ExportPhoto, ExportPhotoKind, ExportRun, ExportRunStatus, Project
+from photosort.opencloud.client import OpenCloudClient, OpenCloudError
 
 router = APIRouter(prefix="/projects", tags=["export"], dependencies=[Depends(get_current_user)])
 
 
-async def _ensure_project(session: AsyncSession, project_id: int) -> None:
+async def _ensure_project(session: AsyncSession, project_id: int) -> Project:
     """`404` wortgleich mit `api/projects.py::_get_project_or_404`. Ueber eine Abfrage statt
     `session.get`: Nach einem `rollback` darf kein abgelaufenes Objekt der Identity-Map die
-    Antwort bestimmen."""
-    found = (
-        await session.execute(select(Project.id).where(Project.id == project_id))
+    Antwort bestimmen. Die RAW-Vorschau braucht die Zeile selbst (`opencloud_drive_id`)."""
+    project = (
+        await session.execute(select(Project).where(Project.id == project_id))
     ).scalar_one_or_none()
-    if found is None:
+    if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Projekt nicht gefunden.")
+    return project
 
 
 class ExportPreviewOut(BaseModel):
     photo_count: int
 
 
+class ExportRawPreviewOut(BaseModel):
+    raw_count: int
+
+
+class ExportTriggerIn(BaseModel):
+    """Die Pflichtwahl des Ausloesers - kein Server-Vorgabewert entscheidet fuer den Client.
+
+    `extra="forbid"`: ein Tippfehler im Feldnamen waere sonst ein stiller `false`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    include_raw: bool
+
+
 class ExportPhotoOut(BaseModel):
-    """Eine Zeile des eingefrorenen Schnappschusses: Quellpfad, Zielpfad, Kopierstand, Fehler.
+    """Eine Zeile des eingefrorenen Schnappschusses: Art, Quellpfad, Zielpfad, Kopierstand, Fehler.
 
     `source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten
-    symmetrisch, obwohl die Spalte in der Datenbank anders heisst."""
+    symmetrisch, obwohl die Spalte in der Datenbank anders heisst. `kind` unterscheidet Foto-,
+    RAW- und Bearbeitungsdatei-Zeile."""
 
+    kind: ExportPhotoKind
     source_path: str
     destination_path: str
     copied: bool
@@ -92,6 +123,48 @@ async def export_preview(
     return ExportPreviewOut(photo_count=len(selection.photos))
 
 
+# Ein fester Satz ohne Fehlertext: `str(exc)` eines Fremdsystems gehoert nicht in eine Antwort.
+RAW_PREVIEW_FAILED_DETAIL = "Die RAW-Dateien konnten nicht gezählt werden."
+
+
+@router.get("/{project_id}/export-preview/raw", response_model=ExportRawPreviewOut)
+async def export_raw_preview(
+    project_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    client: Annotated[OpenCloudClient, Depends(get_opencloud_client)],
+) -> ExportRawPreviewOut:
+    """Die Zahl der RAW-Partner ueber alle kopierbaren Fotos der Endauswahl.
+
+    Dieselben zwei Funktionen wie der Worker (`resolve_project_drive`, `list_parent_folders`) und
+    dieselbe Partnerregel (`companions_of`); Bearbeitungsdateien zaehlen nicht. Eine leere
+    Auswahl antwortet `0` ohne Netzzugriff. Jeder `OpenCloudError` wird `503` mit festem Satz -
+    ein Teilzaehler waere eine Vollstaendigkeit, die niemand geprueft hat."""
+    project = await _ensure_project(session, project_id)
+    selection = await included_photos(session, project_id)
+    if not selection.photos:
+        return ExportRawPreviewOut(raw_count=0)
+    try:
+        drive = await resolve_project_drive(client, project)
+        folder_names = await list_parent_folders(
+            client,
+            drive.webdav_url,
+            (parent_folder(photo.relative_path) for photo in selection.photos),
+        )
+    except OpenCloudError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=RAW_PREVIEW_FAILED_DETAIL
+        ) from exc
+    raw_count = sum(
+        1
+        for photo in selection.photos
+        for companion in companions_of(
+            photo.relative_path, folder_names.get(parent_folder(photo.relative_path), ())
+        )
+        if companion.kind == "raw"
+    )
+    return ExportRawPreviewOut(raw_count=raw_count)
+
+
 @router.post(
     "/{project_id}/export",
     status_code=status.HTTP_202_ACCEPTED,
@@ -99,16 +172,22 @@ async def export_preview(
 )
 async def trigger_export(
     project_id: int,
+    payload: ExportTriggerIn,
     session: Annotated[AsyncSession, Depends(get_session)],
     enqueuer: Annotated[JobEnqueuer, Depends(get_job_enqueuer)],
 ) -> TriggerQueuedOut:
     """Legt den wartenden Lauf VOR dem Einreihen an (Muster `trigger_scan`) und antwortet 202.
     Ohne Endauswahl entsteht kein Lauf - die Antwort bleibt dieselbe. Kein `current_user`: das
-    Ergebnis gehoert dem Projekt."""
-    await _ensure_project(session, project_id)
+    Ergebnis gehoert dem Projekt. Die Wahl `include_raw` steht an der Laufzeile, die der Worker
+    liest; sie ist Pflicht und hat keinen Server-Vorgabewert."""
+    project = await _ensure_project(session, project_id)
     if not (await included_photos(session, project_id)).photos:
         return TriggerQueuedOut(status="queued")
-    run = ExportRun(project_id=project_id, status=ExportRunStatus.QUEUED)
+    run = ExportRun(
+        project_id=project.id,
+        status=ExportRunStatus.QUEUED,
+        include_raw=payload.include_raw,
+    )
     session.add(run)
     await session.commit()
     await session.refresh(run)
@@ -173,6 +252,7 @@ async def get_export_run(
         error_message=run.error_message,
         photos=[
             ExportPhotoOut(
+                kind=row.kind,
                 source_path=row.relative_path,
                 destination_path=row.destination_path,
                 copied=row.copied,

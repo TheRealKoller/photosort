@@ -1,6 +1,7 @@
 import { apiFetch } from './client'
 import type {
   ExportPreviewOut,
+  ExportRawPreviewOut,
   ExportRunDetailOut,
   ExportRunSummary,
   TriggerQueuedOut,
@@ -18,14 +19,25 @@ export function getExportPreview(projectId: number): Promise<ExportPreviewOut> {
 }
 
 /**
- * Der Auslöser. Antwortet 202; der Lauf selbst ist ein Hintergrund-Job, dessen Zustand über
- * `ProjectOut.last_export_run` gepollt wird. Kein Body: es wird immer die ganze Endauswahl
- * exportiert, nie eine Auswahl einzelner Fotos.
+ * Die Zahl der RAW-Partner derselben Auswahl - ein eigener Endpunkt, damit die Fotozahl nie an
+ * der Erreichbarkeit von OpenCloud hängt. Bearbeitungsdateien zählen nicht mit.
  */
-export function triggerExport(projectId: number): Promise<TriggerQueuedOut> {
+export function getExportRawPreview(projectId: number): Promise<ExportRawPreviewOut> {
+  return apiFetch('/projects/{project_id}/export-preview/raw', {
+    pathParams: { project_id: projectId },
+  })
+}
+
+/**
+ * Der Auslöser. Antwortet 202; der Lauf selbst ist ein Hintergrund-Job, dessen Zustand über
+ * `ProjectOut.last_export_run` gepollt wird. `includeRaw` ist Pflicht: es wird immer die ganze
+ * Endauswahl exportiert, nie eine Auswahl einzelner Fotos.
+ */
+export function triggerExport(projectId: number, includeRaw: boolean): Promise<TriggerQueuedOut> {
   return apiFetch('/projects/{project_id}/export', {
     method: 'POST',
     pathParams: { project_id: projectId },
+    body: { include_raw: includeRaw },
   })
 }
 
@@ -40,7 +52,7 @@ export function listExportRuns(projectId: number): Promise<ExportRunSummary[]> {
 }
 
 /**
- * Der Lauf samt JEDER Zeile des eingefrorenen Plans (Quelle, Ziel, Kopierstand, Fehler).
+ * Der Lauf samt JEDER Zeile des eingefrorenen Plans (Art, Quelle, Ziel, Kopierstand, Fehler).
  */
 export function getExportRun(projectId: number, runId: number): Promise<ExportRunDetailOut> {
   return apiFetch('/projects/{project_id}/exports/{run_id}', {

@@ -17,6 +17,7 @@ import {
   EXPORT_FAILED_FALLBACK,
   EXPORT_PLAN_HIDE,
   EXPORT_PLAN_SHOW,
+  exportRawSummary,
   exportStatusTag,
   failedCounterSuffix,
 } from '../utils/exportTexts'
@@ -49,6 +50,7 @@ function ArchiveRun({ projectId, run }: { projectId: number; run: ExportRunSumma
       ) : (
         <p className="break-all font-mono text-sm text-text">{run.target_path}</p>
       )}
+      {run.target_path !== null && <p className="text-sm text-text">{exportRawSummary(run)}</p>}
       {run.status === 'failed' && (
         <p className="text-sm text-text">{run.error_message ?? EXPORT_FAILED_FALLBACK}</p>
       )}

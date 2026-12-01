@@ -41,6 +41,7 @@ from photosort.models import (
     DuplicateDecision,
     Event,
     ExportPhoto,
+    ExportPhotoKind,
     ExportRun,
     ExportRunStatus,
     FeedbackEvent,
@@ -381,6 +382,15 @@ async def build_project_graph(
                 photo_id=photo.id,
                 relative_path=photo.relative_path,
                 destination_path=f"{now.date()}/{photo.relative_path.rsplit('/', 1)[-1]}",
+            ),
+            # Spec 0600: eine Begleitzeile mit der Kante auf dasselbe Foto. Sie geht wie die
+            # Fotozeile ueber `export_photos` - eine eigene Loeschregel gibt es nicht.
+            ExportPhoto(
+                export_run_id=export_run.id,
+                photo_id=photo.id,
+                kind=ExportPhotoKind.SIDECAR,
+                relative_path=f"{photo.relative_path}.xmp",
+                destination_path=f"{now.date()}/{photo.relative_path.rsplit('/', 1)[-1]}.xmp",
             ),
         ]
     )

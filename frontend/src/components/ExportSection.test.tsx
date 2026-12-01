@@ -12,6 +12,8 @@ import { useExport, useExportRunDetail, useExportRuns } from '../hooks/useExport
 
 const cancelMock = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, isError: false }))
 
+import { EXPORT_RAW_TOGGLE_LABEL } from '../utils/exportTexts'
+
 vi.mock('../hooks/useExport', () => ({
   useExport: vi.fn(),
   useExportRuns: vi.fn(),
@@ -33,6 +35,9 @@ function run(overrides: Partial<ExportRunSummary> = {}): ExportRunSummary {
     photo_count: 3,
     exported_count: 3,
     failed_count: 0,
+    include_raw: false,
+    raw_count: 0,
+    raw_exported_count: 0,
     error_message: null,
     cancel_requested_at: null,
     ...overrides,
@@ -43,6 +48,7 @@ function photo(overrides: Partial<ExportPhotoOut> = {}): ExportPhotoOut {
   return {
     source_path: 'Quelle/a.jpg',
     destination_path: '2026-11-01/2026-11-01_001.jpg',
+    kind: 'photo',
     copied: true,
     error: null,
     ...overrides,
@@ -53,6 +59,13 @@ function setup(overrides: Record<string, unknown> = {}) {
   mockedUseExport.mockReturnValue({
     project: { data: undefined, refetch: vi.fn() },
     preview: { data: { photo_count: 3 }, isSuccess: true },
+    rawPreview: {
+      data: undefined,
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    },
     trigger: { isPending: false, isError: false, error: null, mutate: vi.fn() },
     lastRun: null,
     runDetail: { data: undefined },
@@ -87,6 +100,185 @@ describe('ExportSection', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Export' })).toBeVisible()
     expect(screen.getByText('3 Fotos')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' })).not.toBeDisabled()
+  })
+
+  it('hat den RAW-Schalter in Grundstellung an und sperrt ihn während des Laufs', () => {
+    setup({ lastRun: run({ status: 'running', finished_at: null }) })
+
+    render(<ExportSection projectId={1} />)
+
+    const toggle = screen.getByRole('checkbox', { name: EXPORT_RAW_TOGGLE_LABEL })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+  })
+
+  it('zeigt die RAW-Zahl erst nach dem Zählen neben der Fotozahl', () => {
+    setup({
+      rawPreview: {
+        data: { raw_count: 12 },
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      },
+    })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('3 Fotos · 12 RAW-Dateien')).toBeVisible()
+  })
+
+  it('zeigt beim Zählen eine Live-Zeile statt der RAW-Zahl', () => {
+    setup({
+      rawPreview: {
+        data: undefined,
+        isPending: true,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      },
+    })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('RAW-Dateien werden gezählt…')
+  })
+
+  it('nennt eine und keine RAW-Dateien in der passenden Form', () => {
+    setup({
+      rawPreview: {
+        data: { raw_count: 1 },
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      },
+    })
+    const { unmount } = render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('3 Fotos · 1 RAW-Datei')).toBeVisible()
+
+    unmount()
+    setup({
+      rawPreview: {
+        data: { raw_count: 0 },
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      },
+    })
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('3 Fotos · keine RAW-Dateien')).toBeVisible()
+  })
+
+  it('zeigt bei einem Vorschaufehler eine Warnung und lässt den Auslöser bedienbar', async () => {
+    const refetch = vi.fn()
+    setup({
+      rawPreview: {
+        data: undefined,
+        isPending: false,
+        isError: true,
+        error: new Error('503'),
+        refetch,
+      },
+    })
+    const user = userEvent.setup()
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('3 Fotos')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Nach OpenCloud exportieren' })).toBeEnabled()
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Die RAW-Dateien konnten nicht gezählt werden.')
+    await user.click(within(alert).getByRole('button', { name: 'Erneut versuchen' }))
+
+    expect(refetch).toHaveBeenCalled()
+  })
+
+  it('blendet RAW-Zahl und Warnung sofort aus, wenn der Schalter aus ist', async () => {
+    setup({
+      rawPreview: {
+        data: { raw_count: 12 },
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      },
+    })
+    const user = userEvent.setup()
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('3 Fotos · 12 RAW-Dateien')).toBeVisible()
+    await user.click(screen.getByRole('checkbox', { name: EXPORT_RAW_TOGGLE_LABEL }))
+
+    expect(screen.queryByText('3 Fotos · 12 RAW-Dateien')).not.toBeInTheDocument()
+    expect(screen.getByText('3 Fotos')).toBeVisible()
+    expect(mockedUseExport).toHaveBeenLastCalledWith(1, false)
+  })
+
+  it('zeigt im Erfolg die RAW-Zeile unter dem Fotosesatz', () => {
+    setup({ lastRun: run({ include_raw: true, raw_count: 3, raw_exported_count: 2 }) })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('2 von 3 RAW-Dateien mitgenommen')).toBeVisible()
+  })
+
+  it('zeigt im Abbruch mit Zielpfad die RAW-Zeile, ohne Zielpfad keine', () => {
+    setup({
+      lastRun: run({
+        status: 'cancelled',
+        include_raw: true,
+        raw_count: 2,
+        raw_exported_count: 1,
+      }),
+    })
+    const { unmount } = render(<ExportSection projectId={1} />)
+
+    expect(screen.getByText('1 von 2 RAW-Dateien mitgenommen')).toBeVisible()
+
+    unmount()
+    setup({
+      lastRun: run({
+        status: 'cancelled',
+        target_path: null,
+        include_raw: true,
+        raw_count: 2,
+      }),
+    })
+    render(<ExportSection projectId={1} />)
+
+    expect(screen.queryByText(/RAW-Dateien mitgenommen/)).not.toBeInTheDocument()
+  })
+
+  it('nennt bei ausschließlich gescheiterten Begleitdateien die eigene Überschrift', () => {
+    setup({
+      lastRun: run({ include_raw: true, raw_count: 1, raw_exported_count: 0 }),
+      runDetail: {
+        data: {
+          photos: [
+            photo(),
+            photo({
+              kind: 'raw',
+              source_path: 'Quelle/a.CR2',
+              destination_path: '2026-11-01/2026-11-01_001.CR2',
+              copied: false,
+              error: 'COPY kaputt',
+            }),
+          ],
+        },
+      } as never,
+    })
+
+    render(<ExportSection projectId={1} />)
+
+    expect(
+      screen.getByText('1 RAW- oder Bearbeitungsdatei konnte nicht übertragen werden'),
+    ).toBeVisible()
+    expect(screen.getByText('RAW-Datei')).toBeVisible()
   })
 
   it('benutzt den gemeinsamen Plural "1 Foto"', () => {

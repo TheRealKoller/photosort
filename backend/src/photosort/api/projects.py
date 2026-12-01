@@ -163,6 +163,12 @@ class ExportRunSummary(BaseModel):
     photo_count: int
     exported_count: int
     failed_count: int
+    # Die RAW-Wahl und beide Zaehler stehen am Lauf, damit Bestaetigung, Abbruchblock und Archiv
+    # dieselbe Zahl zeigen. `photo_count`/`exported_count`/`failed_count` zaehlen nur Fotos;
+    # Bestands laeufe lesen sich als `false`/`0`/`0`.
+    include_raw: bool
+    raw_count: int
+    raw_exported_count: int
     error_message: str | None
     cancel_requested_at: datetime | None
 

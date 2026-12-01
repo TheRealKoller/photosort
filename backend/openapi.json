@@ -1990,8 +1990,18 @@
         "title": "ExchangeStatsOut",
         "type": "object"
       },
+      "ExportPhotoKind": {
+        "description": "Die Art einer Zeile im Export-Schnappschuss - drei Werte, kein vierter.\n\n`photo` ist die Zeile des Fotos selbst, `raw` ein RAW-Partner aus seinem Quellordner,\n`sidecar` eine Bearbeitungsdatei (`.xmp`). Die Art entscheidet, welche Zaehler des Laufs sich\nbewegen: Foto- und Fehlerzaehler zaehlen nur `photo`, die RAW-Zaehler nur `raw`.",
+        "enum": [
+          "photo",
+          "raw",
+          "sidecar"
+        ],
+        "title": "ExportPhotoKind",
+        "type": "string"
+      },
       "ExportPhotoOut": {
-        "description": "Eine Zeile des eingefrorenen Schnappschusses: Quellpfad, Zielpfad, Kopierstand, Fehler.\n\n`source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten\nsymmetrisch, obwohl die Spalte in der Datenbank anders heisst.",
+        "description": "Eine Zeile des eingefrorenen Schnappschusses: Art, Quellpfad, Zielpfad, Kopierstand, Fehler.\n\n`source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten\nsymmetrisch, obwohl die Spalte in der Datenbank anders heisst. `kind` unterscheidet Foto-,\nRAW- und Bearbeitungsdatei-Zeile.",
         "properties": {
           "copied": {
             "title": "Copied",
@@ -2012,12 +2022,16 @@
             ],
             "title": "Error"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ExportPhotoKind"
+          },
           "source_path": {
             "title": "Source Path",
             "type": "string"
           }
         },
         "required": [
+          "kind",
           "source_path",
           "destination_path",
           "copied",
@@ -2037,6 +2051,19 @@
           "photo_count"
         ],
         "title": "ExportPreviewOut",
+        "type": "object"
+      },
+      "ExportRawPreviewOut": {
+        "properties": {
+          "raw_count": {
+            "title": "Raw Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "raw_count"
+        ],
+        "title": "ExportRawPreviewOut",
         "type": "object"
       },
       "ExportRunDetailOut": {
@@ -2184,8 +2211,20 @@
             "title": "Id",
             "type": "integer"
           },
+          "include_raw": {
+            "title": "Include Raw",
+            "type": "boolean"
+          },
           "photo_count": {
             "title": "Photo Count",
+            "type": "integer"
+          },
+          "raw_count": {
+            "title": "Raw Count",
+            "type": "integer"
+          },
+          "raw_exported_count": {
+            "title": "Raw Exported Count",
             "type": "integer"
           },
           "started_at": {
@@ -2217,10 +2256,28 @@
           "photo_count",
           "exported_count",
           "failed_count",
+          "include_raw",
+          "raw_count",
+          "raw_exported_count",
           "error_message",
           "cancel_requested_at"
         ],
         "title": "ExportRunSummary",
+        "type": "object"
+      },
+      "ExportTriggerIn": {
+        "additionalProperties": false,
+        "description": "Die Pflichtwahl des Ausloesers - kein Server-Vorgabewert entscheidet fuer den Client.\n\n`extra=\"forbid\"`: ein Tippfehler im Feldnamen waere sonst ein stiller `false`.",
+        "properties": {
+          "include_raw": {
+            "title": "Include Raw",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "include_raw"
+        ],
+        "title": "ExportTriggerIn",
         "type": "object"
       },
       "EyeAvailabilityOut": {
@@ -8592,7 +8649,7 @@
     },
     "/projects/{project_id}/export": {
       "post": {
-        "description": "Legt den wartenden Lauf VOR dem Einreihen an (Muster `trigger_scan`) und antwortet 202.\nOhne Endauswahl entsteht kein Lauf - die Antwort bleibt dieselbe. Kein `current_user`: das\nErgebnis gehoert dem Projekt.",
+        "description": "Legt den wartenden Lauf VOR dem Einreihen an (Muster `trigger_scan`) und antwortet 202.\nOhne Endauswahl entsteht kein Lauf - die Antwort bleibt dieselbe. Kein `current_user`: das\nErgebnis gehoert dem Projekt. Die Wahl `include_raw` steht an der Laufzeile, die der Worker\nliest; sie ist Pflicht und hat keinen Server-Vorgabewert.",
         "operationId": "trigger_export_projects__project_id__export_post",
         "parameters": [
           {
@@ -8605,6 +8662,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportTriggerIn"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -8681,6 +8748,54 @@
           }
         ],
         "summary": "Export Preview",
+        "tags": [
+          "export"
+        ]
+      }
+    },
+    "/projects/{project_id}/export-preview/raw": {
+      "get": {
+        "description": "Die Zahl der RAW-Partner ueber alle kopierbaren Fotos der Endauswahl.\n\nDieselben zwei Funktionen wie der Worker (`resolve_project_drive`, `list_parent_folders`) und\ndieselbe Partnerregel (`companions_of`); Bearbeitungsdateien zaehlen nicht. Eine leere\nAuswahl antwortet `0` ohne Netzzugriff. Jeder `OpenCloudError` wird `503` mit festem Satz -\nein Teilzaehler waere eine Vollstaendigkeit, die niemand geprueft hat.",
+        "operationId": "export_raw_preview_projects__project_id__export_preview_raw_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportRawPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Raw Preview",
         "tags": [
           "export"
         ]
