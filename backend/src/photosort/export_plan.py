@@ -243,6 +243,12 @@ def companions_of(photo_relative_path: str, folder_file_names: Iterable[str]) ->
     ]
 
 
+def parent_folder(relative_path: str) -> str:
+    """Der Elternordner eines Quellpfads, `""` fuer die Wurzel."""
+    parent, separator, _name = relative_path.rpartition("/")
+    return parent if separator else ""
+
+
 def plan_companions(
     photos: Iterable[PlannedPhoto],
     folder_file_names: Mapping[str, Iterable[str]],
@@ -257,7 +263,8 @@ def plan_companions(
     for photo in photos:
         if photo.error is not None:
             continue
-        parent, _separator, name = photo.relative_path.rpartition("/")
+        parent = parent_folder(photo.relative_path)
+        name = photo.relative_path.rsplit("/", 1)[-1]
         matches = companions_of(photo.relative_path, folder_file_names.get(parent, ()))
         if not matches:
             continue

@@ -8,11 +8,11 @@ das erste Mal, dass Tests pruefen, *was wohin* geschrieben wird, nicht nur *was*
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort.db import make_session_factory
@@ -21,6 +21,7 @@ from photosort.models import (
     CriterionScoringRun,
     Event,
     ExportPhoto,
+    ExportPhotoKind,
     ExportRun,
     ExportRunStatus,
     FinalSelectionDecision,
@@ -30,11 +31,13 @@ from photosort.models import (
     User,
 )
 from photosort.opencloud.client import Drive, OpenCloudError, join_remote_path
+from photosort.opencloud.webdav_xml import DavEntry
 from photosort.worker import (
     build_export_folder_name,
     run_export,
     sanitize_project_name,
 )
+from photosort.worker import export as export_module
 from tests.event_rows import event_id_of_run
 from tests.support import add_photo, add_successful_run, make_project, make_user
 
@@ -54,13 +57,18 @@ class RecordingExportClient:
         fail_copy: set[str] | None = None,
         fail_drive: bool = False,
         drive_id: str = DRIVE.id,
+        folder_entries: dict[str, list[DavEntry]] | None = None,
+        fail_folders: set[str] | None = None,
     ) -> None:
         self.mkcol_calls: list[str] = []
         self.copy_calls: list[tuple[str, str]] = []
+        self.list_calls: list[tuple[str, str]] = []
         self._fail_mkcol = fail_mkcol or set()
         self._fail_copy = fail_copy or set()
         self._fail_drive = fail_drive
         self._drive_id = drive_id
+        self._folder_entries = folder_entries or {}
+        self._fail_folders = fail_folders or set()
 
     async def resolve_drive(self, name: str | None) -> Drive:
         if self._fail_drive:
@@ -85,6 +93,25 @@ class RecordingExportClient:
         self.copy_calls.append((source_path, dest_url))
         if source_path in self._fail_copy:
             raise OpenCloudError("COPY fehlgeschlagen")
+
+    async def list_folder(
+        self, webdav_url: str, path: str = "", depth: str = "1"
+    ) -> list[DavEntry]:
+        self.list_calls.append((path, depth))
+        if path in self._fail_folders:
+            raise OpenCloudError("Listing kaputt")
+        return list(self._folder_entries.get(path, []))
+
+
+def dav(name: str, *, is_collection: bool = False) -> DavEntry:
+    return DavEntry(
+        href=f"/dav/spaces/drive-1/{name}",
+        name=name,
+        is_collection=is_collection,
+        etag=None,
+        last_modified=datetime(2026, 11, 1, 10, 0),
+        content_length=None,
+    )
 
 
 async def _user(session: AsyncSession, username: str) -> User:
@@ -600,8 +627,8 @@ class CancelRequestingClient(RecordingExportClient):
     """Setzt nach dem n-ten COPY ueber eine ZWEITE Session den Abbruchmerker des Laufs - wie
     die API es tut. Der COPY selbst wird fertig (angefangenes Element)."""
 
-    def __init__(self, session: AsyncSession, after: int) -> None:
-        super().__init__()
+    def __init__(self, session: AsyncSession, after: int, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
         self._factory = make_session_factory(session.bind)
         self._after = after
 
@@ -625,8 +652,10 @@ async def _three_included(session: AsyncSession) -> Project:
     return project
 
 
-async def _queued_export(session: AsyncSession, project: Project) -> ExportRun:
-    run = ExportRun(project_id=project.id, status=ExportRunStatus.QUEUED)
+async def _queued_export(
+    session: AsyncSession, project: Project, *, include_raw: bool = False
+) -> ExportRun:
+    run = ExportRun(project_id=project.id, status=ExportRunStatus.QUEUED, include_raw=include_raw)
     session.add(run)
     await session.commit()
     return run
@@ -703,3 +732,340 @@ async def test_a_worker_abort_after_a_cancel_request_ends_cancelled(
     assert stored.status == ExportRunStatus.CANCELLED
     assert stored.error_message is None
     assert len(client.copy_calls) == 1
+
+
+T0 = datetime(2026, 11, 1, 9, 0)
+
+
+async def _included_photos(
+    session: AsyncSession, paths: list[str]
+) -> tuple[Project, dict[str, Photo]]:
+    """Projekt mit Endauswahl OHNE Event - der Zieltag ist damit der Aufnahmetag."""
+    await _two_users(session)
+    project = await _project(session)
+    await _successful_run(session, project)
+    photos: dict[str, Photo] = {}
+    for index, path in enumerate(paths):
+        photo = await _photo(session, project, path, taken_at=T0 + timedelta(minutes=index))
+        session.add(FinalSelectionDecision(photo_id=photo.id, included=True))
+        photos[path] = photo
+    await session.commit()
+    return project, photos
+
+
+def _destination_base(row: ExportPhoto) -> str:
+    return row.destination_path.rsplit(".", 1)[0]
+
+
+class InspectingExportClient(RecordingExportClient):
+    """Liest beim ERSTEN `MKCOL` ueber eine zweite Session, was bereits committet ist."""
+
+    def __init__(self, session: AsyncSession, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._factory = make_session_factory(session.bind)
+        self.state_at_first_mkcol: tuple[int, int] | None = None
+
+    async def mkcol(self, webdav_url: str, path: str) -> None:
+        if self.state_at_first_mkcol is None:
+            async with self._factory() as other:
+                row_count = (
+                    await other.execute(select(func.count()).select_from(ExportPhoto))
+                ).scalar_one()
+                raw_count = (await other.execute(select(ExportRun.raw_count))).scalar_one()
+            self.state_at_first_mkcol = (row_count, raw_count)
+        await super().mkcol(webdav_url, path)
+
+
+class CommitWatchingClient(RecordingExportClient):
+    """Liest beim n-ten `COPY`, wie viele `copied=true`-Zeilen bereits committet sind."""
+
+    def __init__(self, session: AsyncSession, *, watch_at: int, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._factory = make_session_factory(session.bind)
+        self._watch_at = watch_at
+        self.committed_copied: int | None = None
+
+    async def copy(self, webdav_url: str, source_path: str, dest_url: str) -> None:
+        if len(self.copy_calls) + 1 == self._watch_at:
+            async with self._factory() as other:
+                rows = (
+                    await other.execute(select(ExportPhoto).where(ExportPhoto.copied.is_(True)))
+                ).scalars()
+                self.committed_copied = len(rows.all())
+        await super().copy(webdav_url, source_path, dest_url)
+
+
+async def test_include_raw_false_lists_nothing_and_keeps_the_old_call_order(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["a.jpg", "b.jpg", "c.jpg"])
+    queued = await _queued_export(db_session, project)
+    client = RecordingExportClient(folder_entries={"": [dav("a.CR2")]})
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert client.list_calls == []
+    assert [source for source, _dest in client.copy_calls] == ["a.jpg", "b.jpg", "c.jpg"]
+    assert client.mkcol_calls[:2] == ["PhotoSort-Export", export_run.target_path]
+    assert len(client.mkcol_calls) == 3
+    rows = (
+        await db_session.execute(
+            select(ExportPhoto).where(ExportPhoto.export_run_id == export_run.id)
+        )
+    ).scalars()
+    assert {row.kind for row in rows} == {ExportPhotoKind.PHOTO}
+    assert export_run.raw_count == 0
+    assert export_run.raw_exported_count == 0
+
+
+async def test_companion_rows_and_raw_count_are_committed_before_the_first_mkcol(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg", "Tag1/b.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = InspectingExportClient(
+        db_session,
+        folder_entries={
+            "Tag1": [
+                dav("a.CR2"),
+                dav("a.CR2.xmp"),
+                dav("a.xmp"),
+                dav("b.DNG"),
+            ]
+        },
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert client.list_calls == [("Tag1", "1")]
+    # Zwei Foto- und vier Begleitzeilen stehen VOR dem ersten Schreibzugriff im Schnappschuss.
+    assert client.state_at_first_mkcol == (6, 2)
+    assert export_run.raw_count == 2
+    assert export_run.raw_exported_count == 2
+
+
+async def test_the_copy_order_is_photo_then_raw_then_sidecars(db_session: AsyncSession) -> None:
+    project, photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(
+        folder_entries={
+            "Tag1": [dav("a.CR2"), dav("a.CR2.xmp"), dav("a.xmp")],
+        }
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert [source for source, _dest in client.copy_calls] == [
+        "Tag1/a.jpg",
+        "Tag1/a.CR2",
+        "Tag1/a.CR2.xmp",
+        "Tag1/a.xmp",
+    ]
+    rows = await _rows(db_session, export_run)
+    photo_row = rows["Tag1/a.jpg"]
+    base = _destination_base(photo_row)
+    assert rows["Tag1/a.CR2"].destination_path == f"{base}.CR2"
+    assert rows["Tag1/a.CR2.xmp"].destination_path == f"{base}.CR2.xmp"
+    assert rows["Tag1/a.xmp"].destination_path == f"{base}.xmp"
+    assert rows["Tag1/a.CR2"].kind == ExportPhotoKind.RAW
+    assert rows["Tag1/a.CR2.xmp"].kind == ExportPhotoKind.SIDECAR
+    assert rows["Tag1/a.xmp"].kind == ExportPhotoKind.SIDECAR
+    assert rows["Tag1/a.CR2"].photo_id == photos["Tag1/a.jpg"].id
+    assert export_run.raw_count == 1
+    assert export_run.raw_exported_count == 1
+
+
+async def test_a_raw_file_shared_by_two_photos_is_copied_and_counted_twice(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["IMG_1.jpg", "IMG_1.heic"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(folder_entries={"": [dav("IMG_1.CR2")]})
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.raw_count == 2
+    assert export_run.raw_exported_count == 2
+    raw_rows = (
+        (
+            await db_session.execute(
+                select(ExportPhoto).where(
+                    ExportPhoto.export_run_id == export_run.id,
+                    ExportPhoto.kind == ExportPhotoKind.RAW,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(raw_rows) == 2
+    assert len({row.destination_path for row in raw_rows}) == 2
+
+
+async def test_a_failing_sidecar_leaves_the_photo_counters_and_the_photo_untouched(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(
+        folder_entries={"Tag1": [dav("a.CR2"), dav("a.CR2.xmp"), dav("a.xmp")]},
+        fail_copy={"Tag1/a.CR2.xmp"},
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert export_run.exported_count == 1
+    assert export_run.failed_count == 0
+    assert export_run.raw_exported_count == 1
+    rows = await _rows(db_session, export_run)
+    assert rows["Tag1/a.jpg"].copied is True
+    assert rows["Tag1/a.CR2.xmp"].copied is False
+    assert rows["Tag1/a.CR2.xmp"].error == "COPY fehlgeschlagen"
+    assert rows["Tag1/a.CR2"].copied is True
+    assert rows["Tag1/a.xmp"].copied is True
+
+
+async def test_a_failing_photo_still_copies_its_companions(db_session: AsyncSession) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(
+        folder_entries={"Tag1": [dav("a.CR2")]},
+        fail_copy={"Tag1/a.jpg"},
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert export_run.exported_count == 0
+    assert export_run.failed_count == 1
+    assert export_run.raw_exported_count == 1
+    rows = await _rows(db_session, export_run)
+    assert rows["Tag1/a.jpg"].error == "COPY fehlgeschlagen"
+    assert rows["Tag1/a.jpg"].copied is False
+    assert rows["Tag1/a.CR2"].copied is True
+    assert rows["Tag1/a.CR2"].error is None
+
+
+async def test_a_failing_listing_fails_the_run_before_any_write(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(fail_folders={"Tag1"})
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.FAILED
+    assert export_run.error_message == "Listing kaputt"
+    assert client.mkcol_calls == []
+    assert client.copy_calls == []
+    rows = await _rows(db_session, export_run)
+    assert rows["Tag1/a.jpg"].copied is False
+    assert export_run.raw_count == 0
+    assert export_run.raw_exported_count == 0
+
+
+async def test_no_partner_means_no_companion_row_and_no_error(db_session: AsyncSession) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(folder_entries={"Tag1": [dav("a.mov"), dav("a.xmp")]})
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    assert export_run.raw_count == 0
+    assert export_run.raw_exported_count == 0
+    rows = await _rows(db_session, export_run)
+    assert set(rows) == {"Tag1/a.jpg"}
+    assert rows["Tag1/a.jpg"].copied is True
+
+
+async def test_a_cancel_request_after_the_photo_leaves_its_companions_unwritten(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = CancelRequestingClient(
+        db_session,
+        after=1,
+        folder_entries={"Tag1": [dav("a.CR2"), dav("a.xmp")]},
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.CANCELLED
+    assert [source for source, _dest in client.copy_calls] == ["Tag1/a.jpg"]
+    assert export_run.raw_count == 1
+    assert export_run.raw_exported_count == 0
+    rows = await _rows(db_session, export_run)
+    assert rows["Tag1/a.CR2"].copied is False
+    assert rows["Tag1/a.xmp"].copied is False
+    assert rows["Tag1/a.jpg"].copied is True
+
+
+async def test_the_raw_exported_count_survives_a_worker_abort(db_session: AsyncSession) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = CancelsAfterClient(
+        cancel_after=2,
+        folder_entries={"Tag1": [dav("a.CR2"), dav("a.CR2.xmp")]},
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_export(db_session, client, project, run_id=queued.id)
+
+    stored = (await db_session.execute(select(ExportRun))).scalar_one()
+    assert stored.status == ExportRunStatus.FAILED
+    assert stored.exported_count == 1
+    assert stored.failed_count == 0
+    assert stored.raw_exported_count == 1
+
+
+async def test_commit_blocks_count_copies_not_photos(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mit Blockgroesse 2 muss nach dem zweiten COPY (dem RAW) committet sein - zaehlte der
+    Block das Foto statt der COPYs, saehe die zweite Session an dieser Stelle nichts."""
+    monkeypatch.setattr(export_module, "EXPORT_COMMIT_BATCH_SIZE", 2)
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = CommitWatchingClient(
+        db_session,
+        watch_at=3,
+        folder_entries={"Tag1": [dav("a.CR2"), dav("a.CR2.xmp")]},
+    )
+
+    await run_export(db_session, client, project, run_id=queued.id)
+
+    assert client.committed_copied == 2
+
+
+async def test_a_drive_mismatch_with_include_raw_lists_nothing(
+    db_session: AsyncSession,
+) -> None:
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = RecordingExportClient(
+        drive_id="ein-anderer-space",
+        folder_entries={"Tag1": [dav("a.CR2")]},
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.FAILED
+    assert client.list_calls == []
+    assert client.mkcol_calls == []
+    assert (await _rows(db_session, export_run)).keys() == {"Tag1/a.jpg"}
