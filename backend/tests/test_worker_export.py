@@ -15,6 +15,8 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import photosort.worker._runs as runs_module
+from photosort.config import settings
 from photosort.db import make_session_factory
 from photosort.export_plan import UNSUPPORTED_EXTENSION_ERROR
 from photosort.models import (
@@ -1069,3 +1071,79 @@ async def test_a_drive_mismatch_with_include_raw_lists_nothing(
     assert client.list_calls == []
     assert client.mkcol_calls == []
     assert (await _rows(db_session, export_run)).keys() == {"Tag1/a.jpg"}
+
+
+class ListingProgressClient(RecordingExportClient):
+    """Liest beim zweiten Listing ueber eine ZWEITE Session, ob der erste Ordner schon als
+    Fortschritt committet ist - und setzt wahlweise danach den Abbruchmerker."""
+
+    def __init__(
+        self, session: AsyncSession, *, cancel_after_first: bool = False, **kwargs: object
+    ) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._factory = make_session_factory(session.bind)
+        self._cancel_after_first = cancel_after_first
+        self.progress_seen: list[datetime] = []
+
+    async def list_folder(
+        self, webdav_url: str, path: str = "", depth: str = "1"
+    ) -> list[DavEntry]:
+        async with self._factory() as other:
+            self.progress_seen.append(
+                (await other.execute(select(ExportRun.last_progress_at))).scalar_one()
+            )
+            if self._cancel_after_first and self.list_calls:
+                await other.execute(
+                    update(ExportRun).values(cancel_requested_at=datetime(2030, 1, 1))
+                )
+                await other.commit()
+        return await super().list_folder(webdav_url, path, depth)
+
+
+async def test_each_finished_listing_commits_progress(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Der Watchdog sieht waehrend der Ordnerermittlung Fortschritt - sonst schloesse er einen
+    langen Listing-Lauf als Stillstand ab, waehrend die Coroutine danach noch schreibt."""
+    monkeypatch.setattr(settings, "opencloud_folder_count_concurrency", 1)
+    moments = iter(datetime(2026, 12, 1, 10, minute) for minute in range(60))
+    monkeypatch.setattr(runs_module, "now_utc", lambda: next(moments))
+    project, _photos = await _included_photos(db_session, ["Tag1/a.jpg", "Tag2/b.jpg"])
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = ListingProgressClient(
+        db_session, folder_entries={"Tag1": [dav("a.CR2")], "Tag2": [dav("b.CR2")]}
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.SUCCESS
+    # Zwischen erstem und zweitem Listing liegt ein Commit mit neuem `last_progress_at`.
+    assert len(client.progress_seen) == 2
+    assert client.progress_seen[1] > client.progress_seen[0]
+
+
+async def test_a_cancel_during_listing_ends_cancelled_without_any_write(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "opencloud_folder_count_concurrency", 1)
+    project, _photos = await _included_photos(
+        db_session, ["Tag1/a.jpg", "Tag2/b.jpg", "Tag3/c.jpg"]
+    )
+    queued = await _queued_export(db_session, project, include_raw=True)
+    client = ListingProgressClient(
+        db_session,
+        cancel_after_first=True,
+        folder_entries={"Tag1": [dav("a.CR2")], "Tag2": [dav("b.CR2")], "Tag3": [dav("c.CR2")]},
+    )
+
+    export_run = await run_export(db_session, client, project, run_id=queued.id)
+
+    assert export_run is not None
+    assert export_run.status == ExportRunStatus.CANCELLED
+    assert client.mkcol_calls == []
+    assert client.copy_calls == []
+    assert len(client.list_calls) < 3
+    rows = await _rows(db_session, export_run)
+    assert set(rows) == {"Tag1/a.jpg", "Tag2/b.jpg", "Tag3/c.jpg"}
+    assert export_run.raw_count == 0

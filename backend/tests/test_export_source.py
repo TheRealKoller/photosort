@@ -168,6 +168,65 @@ async def test_one_failing_folder_aborts_the_whole_listing() -> None:
         await list_parent_folders(client, DRIVE.webdav_url, ["Tag1", "Tag2"])
 
 
+class FailFastClient(RecordingSourceClient):
+    """Ein Ordner scheitert sofort, die uebrigen warten lange - der Fehler muss sie abbrechen."""
+
+    def __init__(self, failing: str) -> None:
+        super().__init__(fail_folders={failing})
+        self.in_flight = 0
+        self.finished: list[str] = []
+
+    async def list_folder(
+        self, webdav_url: str, path: str = "", depth: str = "1"
+    ) -> list[DavEntry]:
+        self.in_flight += 1
+        try:
+            self.list_calls.append((path, depth))
+            if path in self._fail_folders:
+                raise OpenCloudError("Listing kaputt")
+            await asyncio.sleep(10)
+            self.finished.append(path)
+            return []
+        finally:
+            self.in_flight -= 1
+
+
+async def test_a_failure_cancels_the_running_and_the_waiting_listings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nach dem Fehler startet kein weiteres `list_folder`, und beim Zurueckkehren laeuft keins
+    mehr - sonst fragte ein Rest nach dem Schliessen des Clients weiter bei OpenCloud an."""
+    monkeypatch.setattr(settings, "opencloud_folder_count_concurrency", 2)
+    client = FailFastClient(failing="Tag0")
+    folders = [f"Tag{index}" for index in range(6)]
+
+    with pytest.raises(OpenCloudError, match="Listing kaputt"):
+        await asyncio.wait_for(list_parent_folders(client, DRIVE.webdav_url, folders), 2)
+
+    started = len(client.list_calls)
+    await asyncio.sleep(0.05)
+    assert client.in_flight == 0
+    assert len(client.list_calls) == started
+    assert started <= 2
+    assert client.finished == []
+
+
+async def test_each_finished_folder_is_reported_to_the_callback() -> None:
+    client = RecordingSourceClient(
+        folder_entries={"Tag1": [entry("a.CR2")], "Tag2": [entry("b.xmp")]}
+    )
+    reported: list[str] = []
+
+    async def on_folder_listed(folder: str) -> None:
+        reported.append(folder)
+
+    await list_parent_folders(
+        client, DRIVE.webdav_url, ["Tag2", "Tag1"], on_folder_listed=on_folder_listed
+    )
+
+    assert sorted(reported) == ["Tag1", "Tag2"]
+
+
 SRC_DIR = Path(photosort.__file__).resolve().parent
 
 

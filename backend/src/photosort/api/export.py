@@ -143,6 +143,10 @@ async def export_raw_preview(
     selection = await included_photos(session, project_id)
     if not selection.photos:
         return ExportRawPreviewOut(raw_count=0)
+    # M5.4: Vor dem ersten Netzzugriff geht die Verbindung an den Pool zurueck - ein langsames
+    # OpenCloud hielte sonst je wartender Anfrage eine Transaktion und einen Pool-Platz. `close`
+    # statt `rollback`: geladene Werte bleiben lesbar (`expire_on_commit=False`).
+    await session.close()
     try:
         drive = await resolve_project_drive(client, project)
         folder_names = await list_parent_folders(

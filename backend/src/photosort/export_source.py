@@ -12,7 +12,8 @@ LISTING: je verschiedenem Ordner genau ein `list_folder` mit `Depth: 1`, begrenz
 `settings.opencloud_folder_count_concurrency`; zurueck kommen nur Namen von Nicht-Sammlungen. Eine
 Sammlung namens `<Stamm>.CR2` wuerde per `COPY` ohne `Depth` einen ganzen Baum kopieren. Jeder
 Fehler bricht den ganzen Aufruf ab: eine Teilmenge waere eine Vollstaendigkeit, die niemand
-geprueft hat.
+geprueft hat. Abgebrochen heisst dabei auch: laufende und am Semaphor wartende Listings enden,
+bevor der Aufruf zurueckkehrt - sonst fragte ein Rest nach dem Schliessen des Clients weiter an.
 
 KEIN LOGGING und kein Import aus `api/` oder `worker/` - das Modul laeuft in beiden Prozessen.
 """
@@ -20,7 +21,7 @@ KEIN LOGGING und kein Import aus `api/` oder `worker/` - das Modul laeuft in bei
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol
 
 from photosort.config import settings
@@ -54,20 +55,49 @@ async def resolve_project_drive(client: ExportSourceClient, project: Project) ->
 
 
 async def list_parent_folders(
-    client: ExportSourceClient, webdav_url: str, folders: Iterable[str]
+    client: ExportSourceClient,
+    webdav_url: str,
+    folders: Iterable[str],
+    *,
+    on_folder_listed: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict[str, list[str]]:
     """Der Dateiinhalt je verschiedenem Elternordner - nur Namen, keine Sammlungen.
 
     Die Rueckgabe ist auf die Eingabemenge beschraenkt und in sortierter Ordnerreihenfolge
-    aufgebaut. `asyncio.gather` laeuft ohne `return_exceptions`: ein gescheiterter Ordner bricht
-    den ganzen Aufruf ab, statt eine kleinere Zahl zu liefern."""
+    aufgebaut. Ein gescheiterter Ordner bricht ueber die `TaskGroup` alle uebrigen ab, wartet sie
+    vollstaendig ab und reicht den URSPRUENGLICHEN Fehler weiter - nie eine kleinere Zahl.
+
+    `on_folder_listed` laeuft nach jedem fertigen Ordner, nacheinander statt parallel und noch
+    innerhalb seines Parallelitaetsplatzes: der Worker schreibt darin Fortschritt in seine eine
+    Sitzung, und ein dort erkannter Abbruch soll vor dem naechsten Listing greifen. Ein Fehler des
+    Rueckrufs bricht wie ein Listing-Fehler alles ab."""
     unique_folders = sorted(set(folders))
     semaphore = asyncio.Semaphore(settings.opencloud_folder_count_concurrency)
+    callback_lock = asyncio.Lock()
+    results: dict[str, list[str]] = {}
+    failed = asyncio.Event()
 
-    async def _names(folder: str) -> list[str]:
+    async def _names(folder: str) -> None:
         async with semaphore:
-            entries = await client.list_folder(webdav_url, folder, depth="1")
-        return [entry.name for entry in entries if not entry.is_collection]
+            # Der Fehler wird markiert, SOLANGE der Platz noch belegt ist: Die Freigabe des
+            # Semaphors weckt sonst einen wartenden Ordner, der sein `PROPFIND` absetzt, bevor der
+            # Abbruch der `TaskGroup` ihn erreicht.
+            if failed.is_set():
+                return
+            try:
+                entries = await client.list_folder(webdav_url, folder, depth="1")
+                results[folder] = [entry.name for entry in entries if not entry.is_collection]
+                if on_folder_listed is not None:
+                    async with callback_lock:
+                        await on_folder_listed(folder)
+            except BaseException:
+                failed.set()
+                raise
 
-    results = await asyncio.gather(*(_names(folder) for folder in unique_folders))
-    return dict(zip(unique_folders, results, strict=True))
+    try:
+        async with asyncio.TaskGroup() as group:
+            for folder in unique_folders:
+                group.create_task(_names(folder))
+    except BaseExceptionGroup as failure:
+        raise failure.exceptions[0] from None
+    return {folder: results[folder] for folder in unique_folders}

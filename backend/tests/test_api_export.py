@@ -479,15 +479,20 @@ class _FakeSourceClient:
         folder_entries: dict[str, list[DavEntry]] | None = None,
         fail: bool = False,
         drive_id: str = "drive-1",
+        session: AsyncSession | None = None,
     ) -> None:
         self._folder_entries = folder_entries or {}
         self._fail = fail
         self._drive_id = drive_id
+        self._session = session
         self.resolve_calls = 0
         self.list_calls: list[tuple[str, str]] = []
+        self.transaction_open_during_network: list[bool] = []
 
     async def resolve_drive(self, name: str | None) -> Drive:
         self.resolve_calls += 1
+        if self._session is not None:
+            self.transaction_open_during_network.append(self._session.in_transaction())
         if self._fail:
             raise OpenCloudError("geheimer Fehlertext")
         return Drive(
@@ -501,6 +506,8 @@ class _FakeSourceClient:
         self, webdav_url: str, path: str = "", depth: str = "1"
     ) -> list[DavEntry]:
         self.list_calls.append((path, depth))
+        if self._session is not None:
+            self.transaction_open_during_network.append(self._session.in_transaction())
         if self._fail:
             raise OpenCloudError("geheimer Fehlertext")
         return list(self._folder_entries.get(path, []))
@@ -653,3 +660,21 @@ async def test_the_run_summary_carries_the_choice_and_both_raw_counters(
     assert summary["include_raw"] is True
     assert summary["raw_count"] == 3
     assert summary["raw_exported_count"] == 2
+
+
+async def test_the_raw_preview_holds_no_transaction_while_waiting_on_opencloud(
+    authenticated_api_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """M5.4: Die Netzwartezeit haelt weder Transaktion noch Verbindung - sonst blockierte ein
+    langsames OpenCloud einen Pool-Platz je wartender Anfrage."""
+    project = await _project_with_included_photos(db_session, ["Tag1/a.jpg", "Tag2/b.jpg"])
+    fake = _FakeSourceClient(
+        folder_entries={"Tag1": [_dav("a.CR2")], "Tag2": [_dav("b.CR2")]},
+        session=db_session,
+    )
+    app.dependency_overrides[get_opencloud_client] = lambda: fake
+
+    response = await authenticated_api_client.get(f"/projects/{project.id}/export-preview/raw")
+
+    assert response.json() == {"raw_count": 2}
+    assert fake.transaction_open_during_network == [False, False, False]

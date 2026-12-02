@@ -21,7 +21,6 @@ from photosort.events import EventSpan
 from photosort.export_plan import (
     EventFacts,
     ExportEntry,
-    PlannedCompanion,
     PlannedPhoto,
     parent_folder,
     plan_companions,
@@ -73,6 +72,11 @@ EXPORT_FOLDER_NAME_MAX_LENGTH = 200
 # Abbruch mitten im Lauf verliert so hoechstens die Ergebnisse des letzten Blocks statt des ganzen
 # Laufs.
 EXPORT_COMMIT_BATCH_SIZE = 50
+
+
+class _ListingCancelled(Exception):
+    """Abbruchwunsch waehrend der Ordnerermittlung. Bricht ueber die `TaskGroup` des Listings die
+    uebrigen Ordner ab; der Lauf endet `cancelled`, bevor irgendetwas geschrieben wurde."""
 
 
 # Die C0/C1-Steuerzeichen, die aus dem Ordnernamen entfernt werden. U+007F (DEL) ist C0, U+0080-
@@ -160,6 +164,54 @@ def _export_overlaps_scan_root(opencloud_path: str) -> bool:
     return opencloud_path.strip("/") == ""
 
 
+async def _plan_companion_rows(
+    session: AsyncSession,
+    client: ExportClient,
+    run: ExportRun,
+    webdav_url: str,
+    plan: list[PlannedPhoto],
+) -> dict[int, list[ExportPhoto]] | None:
+    """Listet die Elternordner, legt die Begleitzeilen an und committet sie samt `raw_count` -
+    der ZWEITE Plan-Commit, VOR dem ersten Schreibzugriff. `None` heisst: Abbruchwunsch waehrend
+    der Ordnerermittlung.
+
+    Jeder fertige Ordner committet `last_progress_at`: Sonst schloesse der Stillstands-Waechter eine
+    lange Ordnerermittlung als haengend ab, waehrend der Lauf danach noch `MKCOL`/`COPY` absetzte.
+    Derselbe Punkt liest den Abbruchwunsch."""
+
+    async def note_listing_progress(_folder: str) -> None:
+        run.last_progress_at = runs.now_utc()
+        await session.commit()
+        if await cancel_requested(session, run):
+            raise _ListingCancelled
+
+    try:
+        folder_names = await list_parent_folders(
+            client,
+            webdav_url,
+            (parent_folder(planned.relative_path) for planned in plan),
+            on_folder_listed=note_listing_progress,
+        )
+    except _ListingCancelled:
+        return None
+    companions = plan_companions(plan, folder_names)
+    rows_by_photo: dict[int, list[ExportPhoto]] = {}
+    for companion in companions:
+        row = ExportPhoto(
+            export_run_id=run.id,
+            photo_id=companion.photo_id,
+            kind=ExportPhotoKind(companion.kind),
+            relative_path=companion.relative_path,
+            destination_path=companion.destination_path,
+            copied=False,
+        )
+        session.add(row)
+        rows_by_photo.setdefault(companion.photo_id, []).append(row)
+    run.raw_count = sum(1 for companion in companions if companion.kind == "raw")
+    await session.commit()
+    return rows_by_photo
+
+
 async def run_export(
     session: AsyncSession,
     client: ExportClient,
@@ -224,7 +276,7 @@ async def run_export(
     failed = sum(1 for planned in plan if planned.error is not None)
     raw_exported = 0
     copy_count = 0
-    companions_by_photo: dict[int, list[tuple[PlannedCompanion, ExportPhoto]]] = {}
+    companions_by_photo: dict[int, list[ExportPhoto]] = {}
 
     def note_progress() -> None:
         run.exported_count = exported
@@ -242,27 +294,11 @@ async def run_export(
         webdav_url = drive.webdav_url
 
         if run.include_raw:
-            # Ein Listing je verschiedenem Elternordner. Erst dieser ZWEITE Commit macht
-            # `raw_count` und die Begleitzeilen sichtbar - beide VOR dem ersten Schreibzugriff.
-            folder_names = await list_parent_folders(
-                client,
-                webdav_url,
-                (parent_folder(planned.relative_path) for planned in plan),
-            )
-            companions = plan_companions(plan, folder_names)
-            for companion in companions:
-                row = ExportPhoto(
-                    export_run_id=run.id,
-                    photo_id=companion.photo_id,
-                    kind=ExportPhotoKind(companion.kind),
-                    relative_path=companion.relative_path,
-                    destination_path=companion.destination_path,
-                    copied=False,
-                )
-                session.add(row)
-                companions_by_photo.setdefault(companion.photo_id, []).append((companion, row))
-            run.raw_count = sum(1 for companion in companions if companion.kind == "raw")
-            await session.commit()
+            planned_rows = await _plan_companion_rows(session, client, run, webdav_url, plan)
+            if planned_rows is None:
+                await runs.finish_cancelled(session, run)
+                return run
+            companions_by_photo = planned_rows
 
         await client.mkcol(webdav_url, EXPORT_ROOT_FOLDER)
         await client.mkcol(webdav_url, target_path)
@@ -307,7 +343,7 @@ async def run_export(
             # Foto fuer Foto: erst das Foto, dann seine RAW-Partner, dann seine
             # Bearbeitungsdateien. Jede Zeile hat ihr eigenes `COPY` und ihren eigenen Fehler;
             # die Abbruchpruefung steht vor JEDEM `COPY`, weil RAW-Kopien gross sind.
-            for _companion, companion_snapshot in companions_by_photo.get(planned.photo_id, []):
+            for companion_snapshot in companions_by_photo.get(planned.photo_id, []):
                 if await cancel_requested(session, run):
                     break
                 try:
