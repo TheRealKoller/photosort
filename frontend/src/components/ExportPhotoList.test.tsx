@@ -8,6 +8,7 @@ function photo(overrides: Partial<ExportPhotoOut> = {}): ExportPhotoOut {
   return {
     source_path: 'Quelle/a.jpg',
     destination_path: '2026-11-01/2026-11-01_001.jpg',
+    kind: 'photo',
     copied: true,
     error: null,
     ...overrides,
@@ -72,5 +73,33 @@ describe('ExportPhotoList', () => {
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('a')).toBeNull()
     expect(within(container).getByText('Nicht übertragen')).toBeVisible()
+  })
+})
+
+describe('ExportPhotoList: Begleitzeilen', () => {
+  it('nennt die Art nur bei Begleitzeilen und zählt im Gruppenkopf nur Fotos', () => {
+    render(
+      <ExportPhotoList
+        photos={[
+          photo(),
+          photo({
+            kind: 'raw',
+            source_path: 'Quelle/a.CR2',
+            destination_path: '2026-11-01/2026-11-01_001.CR2',
+          }),
+          photo({
+            kind: 'sidecar',
+            source_path: 'Quelle/a.xmp',
+            destination_path: '2026-11-01/2026-11-01_001.xmp',
+          }),
+        ]}
+      />,
+    )
+
+    const heading = screen.getByRole('heading', { level: 4 })
+    expect(heading).toHaveTextContent('2026-11-01 · 1 Foto · 1 RAW-Datei')
+    expect(screen.getByText('RAW-Datei')).toBeVisible()
+    expect(screen.getByText('Bearbeitungsdatei')).toBeVisible()
+    expect(screen.getAllByText('RAW-Datei')).toHaveLength(1)
   })
 })

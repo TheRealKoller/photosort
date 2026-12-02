@@ -2826,6 +2826,15 @@ Der Export ist der erste Schreibpfad auf OpenCloud; gemockt wird ausschließlich
    `source_path` aus dem eingefrorenen `relative_path`, `failed_photos` existiert nicht mehr; die
    Liste ist `started_at desc, id desc` und `404` bei unbekanntem Projekt. `IncludedSelection`
    (Lauf-Id, `taken_at`, `ranked_event_id`) wird in `test_final_selection.py` geprüft.
+7. **Begleitzeilen sind eine zweite Zeilenart mit eigenen Zählern.** `test_export_plan.py` prüft
+   `companions_of` tabellarisch (drei Restformen, feindliche Listing-Namen, Stamm mit Punkt,
+   Schreibweisen) und `plan_companions` (Zielname je Foto, Restschreibweise bleibt, zwei Fotos mit
+   gleichem Stamm bekommen eigene Ziele); `test_worker_export.py` lässt den Fake `list_folder`
+   aufzeichnen, prüft den zweiten Plan-Commit vor dem ersten `MKCOL`, die `COPY`-Folge
+   Foto/RAW/Sidecar und die getrennten Zähler in allen Fehler- und Abbruchzweigen.
+   `test_export_source.py` hält fest, dass `export_source.py` die einzige Lesestelle ist
+   (Space-Abgleich, ein Listing je Ordner, Parallelitätsgrenze, Syntaxbaum-Wächter gegen
+   `api`/`worker`-Importe).
 
 Beim Dialog-/Aufklapp-Muster gilt: die Zuordnung eines Laufs wird **erst beim ersten Aufklappen**
 geladen und danach aus dem Cache bedient (beendete Läufe sind unveränderlich); die Serverreihenfolge

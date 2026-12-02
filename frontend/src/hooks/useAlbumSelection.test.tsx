@@ -133,6 +133,23 @@ describe('useAlbumDecisionMutation', () => {
     expect(queryClient.getQueryState(['export-preview', 7])?.isInvalidated).toBe(true)
   })
 
+  it('invalidates the RAW preview count together with the photo count', async () => {
+    // Die RAW-Zahl haengt an derselben inkludierten Menge; ohne Invalidierung bliebe sie nach
+    // einer Auswahländerung veraltet (Spec 0600).
+    vi.mocked(albumSelectionApi.setAlbumDecision).mockResolvedValue({
+      photo_id: 1,
+      included: false,
+      updated_at: '2026-09-13T10:00:00',
+    })
+    const { queryClient, wrapper } = sharedClient()
+    queryClient.setQueryData(['export-preview-raw', 7], { raw_count: 4 })
+
+    const { result } = renderHook(() => useAlbumDecisionMutation(7), { wrapper })
+    await result.current.mutateAsync({ photoId: 1, included: false })
+
+    expect(queryClient.getQueryState(['export-preview-raw', 7])?.isInvalidated).toBe(true)
+  })
+
   it('leaves the cache alone when nothing is loaded yet', async () => {
     vi.mocked(albumSelectionApi.setAlbumDecision).mockResolvedValue({
       photo_id: 1,

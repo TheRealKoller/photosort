@@ -54,11 +54,12 @@ export function useAlbumDecisionMutation(projectId: number) {
         queryKey: ['photos', projectId],
         predicate: (query) => query.queryKey[2] !== SELECTION_QUERY_SEGMENT,
       })
-      // Die Anzahl im Export-Ausloeser („N Fotos") kommt aus `getExportPreview` - ein anderer
-      // Schlüssel als die Endauswahl-Antwort. Eine Entscheidung aendert die inkludierte Menge und
-      // damit die Anzahl; ohne diese Invalidierung bliebe „N Fotos" veraltet, bis neu gemountet
-      // wird.
+      // Die Anzahlen im Export-Ausloeser („N Fotos", „M RAW-Dateien") kommen aus
+      // `getExportPreview`/`getExportRawPreview` - andere Schlüssel als die Endauswahl-Antwort.
+      // Eine Entscheidung aendert die inkludierte Menge und damit beide Zahlen; ohne diese
+      // Invalidierung blieben sie veraltet, bis neu gemountet wird.
       void queryClient.invalidateQueries({ queryKey: ['export-preview', projectId] })
+      void queryClient.invalidateQueries({ queryKey: ['export-preview-raw', projectId] })
     },
   })
 }

@@ -414,7 +414,9 @@ async def test_the_export_trigger_without_a_selection_creates_no_run(
     fake = FakeEnqueuer()
     app.dependency_overrides[get_job_enqueuer] = lambda: fake
 
-    response = await authenticated_api_client.post(f"/projects/{project.id}/export")
+    response = await authenticated_api_client.post(
+        f"/projects/{project.id}/export", json={"include_raw": False}
+    )
 
     assert response.status_code == 202
     assert response.json() == {"status": "queued"}

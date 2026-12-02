@@ -1,10 +1,10 @@
 # Architektur-Übersicht
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
-**Letzte Aktualisierung:** 2026-11-30 (Spec 0601 — der Export legt die Endauswahl in Tagesordnern
-ab und benennt jedes Foto chronologisch; der Zielpfad je Foto steht vor der Übertragung fest und
-im Schnappschuss. Davor 2026-11-29: Spec 0659 — der Album-Entwurf merkt sich zugeklappte und
-erledigte Kalendertage je Person; ältere Einträge stehen in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-12-01 (Spec 0600 — der Export nimmt auf Wunsch RAW-Partner und
+Bearbeitungsdateien mit, getrennt gezählt und vor dem ersten Schreibzugriff geplant. Davor
+2026-11-30: Spec 0601 — der Export legt die Endauswahl in Tagesordnern ab; ältere Einträge stehen
+in der Git-Historie.)
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil je Komponente und je Entität die
 Zusicherungen mitstehen, die aus dem Modell allein nicht ablesbar sind.
 
@@ -2809,6 +2809,12 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
   Foto lässt den Schnappschuss stehen), `relative_path` (eingefroren: der Quellpfad),
   `destination_path` (der Zielpfad unter dem Lauf-Ordner, `JJJJ-MM-TT/Dateiname`),
   `copied` (erst nach erfolgreichem `COPY` gesetzt) und `error` (nullable, Einzelfehler je `COPY`).
+  `kind` ∈ {`photo`, `raw`, `sidecar`} unterscheidet Foto- und Begleitzeile. Begleitzeilen
+  entstehen beim Export aus einem `PROPFIND` mit `Depth: 1` je Elternordner
+  (`export_source.py::list_parent_folders`) und der reinen Partnerregel
+  (`export_plan.py::companions_of`); sie tragen den Zielnamen ihres Fotos mit dem Rest der Quelle
+  (`…_001.CR2`, `…_001.xmp`). `export_runs.include_raw` ist die Wahl des Auslösers;
+  `raw_count`/`raw_exported_count` zählen nur `raw`, die drei Fotozahlen bleiben Fotozahlen.
   `destination_path` steht fest, bevor das erste `COPY` läuft, und wird danach nicht mehr
   geschrieben — ein gescheitertes Foto lässt seine Nummer frei. Die Übertragung läuft serverseitig
   per WebDAV `COPY` (kein Re-Upload, kein `PUT`/`MOVE`); Ziel ist der Wurzelordner `PhotoSort-Export`
@@ -2819,7 +2825,9 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
   Nummer und Name stehen im Schnappschuss und überdauern Änderungen an Events und Quelle. Der
   Event-Teil ist der im Entwurf gezeigte Eventname, auf `[A-Za-z0-9-]` abgebildet; der Zielpfad
   enthält deshalb ausschließlich `[A-Za-z0-9_.-]` und genau ein `/`. Endpunkte:
-  `GET /projects/{id}/export-preview` (Anzahl), `POST /projects/{id}/export` (202),
+  `GET /projects/{id}/export-preview` (Anzahl), `GET /projects/{id}/export-preview/raw`
+  (RAW-Anzahl, eigener Endpunkt mit `503` bei OpenCloud-Fehler), `POST /projects/{id}/export`
+  (202, Body `{"include_raw": bool}`),
   `GET /projects/{id}/exports` (die Läufe des Projekts, jüngster zuerst),
   `GET /projects/{id}/exports/{run_id}` (jedes Foto mit Quell- und Zielpfad, `copied` und Fehler),
   dazu `ProjectOut.last_export_run`; Worker-Job `export_project` (arq, `max_tries=1`).
