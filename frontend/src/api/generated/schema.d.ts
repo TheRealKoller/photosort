@@ -1597,7 +1597,8 @@ export interface paths {
          * Trigger Export
          * @description Legt den wartenden Lauf VOR dem Einreihen an (Muster `trigger_scan`) und antwortet 202.
          *     Ohne Endauswahl entsteht kein Lauf - die Antwort bleibt dieselbe. Kein `current_user`: das
-         *     Ergebnis gehoert dem Projekt.
+         *     Ergebnis gehoert dem Projekt. Die Wahl `include_raw` steht an der Laufzeile, die der Worker
+         *     liest; sie ist Pflicht und hat keinen Server-Vorgabewert.
          */
         post: operations["trigger_export_projects__project_id__export_post"];
         delete?: never;
@@ -1619,6 +1620,31 @@ export interface paths {
          *     (`final_selection.included_photos`), server-autoritativ vor dem Ausloesen.
          */
         get: operations["export_preview_projects__project_id__export_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/export-preview/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Raw Preview
+         * @description Die Zahl der RAW-Partner ueber alle kopierbaren Fotos der Endauswahl.
+         *
+         *     Dieselben zwei Funktionen wie der Worker (`resolve_project_drive`, `list_parent_folders`) und
+         *     dieselbe Partnerregel (`companions_of`); Bearbeitungsdateien zaehlen nicht. Eine leere
+         *     Auswahl antwortet `0` ohne Netzzugriff. Jeder `OpenCloudError` wird `503` mit festem Satz -
+         *     ein Teilzaehler waere eine Vollstaendigkeit, die niemand geprueft hat.
+         */
+        get: operations["export_raw_preview_projects__project_id__export_preview_raw_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3211,11 +3237,22 @@ export interface components {
             quality_incomparable_count: number;
         };
         /**
+         * ExportPhotoKind
+         * @description Die Art einer Zeile im Export-Schnappschuss - drei Werte, kein vierter.
+         *
+         *     `photo` ist die Zeile des Fotos selbst, `raw` ein RAW-Partner aus seinem Quellordner,
+         *     `sidecar` eine Bearbeitungsdatei (`.xmp`). Die Art entscheidet, welche Zaehler des Laufs sich
+         *     bewegen: Foto- und Fehlerzaehler zaehlen nur `photo`, die RAW-Zaehler nur `raw`.
+         * @enum {string}
+         */
+        ExportPhotoKind: "photo" | "raw" | "sidecar";
+        /**
          * ExportPhotoOut
-         * @description Eine Zeile des eingefrorenen Schnappschusses: Quellpfad, Zielpfad, Kopierstand, Fehler.
+         * @description Eine Zeile des eingefrorenen Schnappschusses: Art, Quellpfad, Zielpfad, Kopierstand, Fehler.
          *
          *     `source_path` ist der eingefrorene `relative_path`; der Lesepfad benennt beide Seiten
-         *     symmetrisch, obwohl die Spalte in der Datenbank anders heisst.
+         *     symmetrisch, obwohl die Spalte in der Datenbank anders heisst. `kind` unterscheidet Foto-,
+         *     RAW- und Bearbeitungsdatei-Zeile.
          */
         ExportPhotoOut: {
             /** Copied */
@@ -3224,6 +3261,7 @@ export interface components {
             destination_path: string;
             /** Error */
             error: string | null;
+            kind: components["schemas"]["ExportPhotoKind"];
             /** Source Path */
             source_path: string;
         };
@@ -3231,6 +3269,11 @@ export interface components {
         ExportPreviewOut: {
             /** Photo Count */
             photo_count: number;
+        };
+        /** ExportRawPreviewOut */
+        ExportRawPreviewOut: {
+            /** Raw Count */
+            raw_count: number;
         };
         /**
          * ExportRunDetailOut
@@ -3287,8 +3330,14 @@ export interface components {
             finished_at: string | null;
             /** Id */
             id: number;
+            /** Include Raw */
+            include_raw: boolean;
             /** Photo Count */
             photo_count: number;
+            /** Raw Count */
+            raw_count: number;
+            /** Raw Exported Count */
+            raw_exported_count: number;
             /**
              * Started At
              * Format: date-time
@@ -3297,6 +3346,16 @@ export interface components {
             status: components["schemas"]["ExportRunStatus"];
             /** Target Path */
             target_path: string | null;
+        };
+        /**
+         * ExportTriggerIn
+         * @description Die Pflichtwahl des Ausloesers - kein Server-Vorgabewert entscheidet fuer den Client.
+         *
+         *     `extra="forbid"`: ein Tippfehler im Feldnamen waere sonst ein stiller `false`.
+         */
+        ExportTriggerIn: {
+            /** Include Raw */
+            include_raw: boolean;
         };
         /**
          * EyeAvailabilityOut
@@ -6546,7 +6605,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportTriggerIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -6586,6 +6649,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_raw_preview_projects__project_id__export_preview_raw_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportRawPreviewOut"];
                 };
             };
             /** @description Validation Error */

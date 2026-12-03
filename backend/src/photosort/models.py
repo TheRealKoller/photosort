@@ -1558,6 +1558,18 @@ class FinalSelectionDecision(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+class ExportPhotoKind(enum.StrEnum):
+    """Die Art einer Zeile im Export-Schnappschuss - drei Werte, kein vierter.
+
+    `photo` ist die Zeile des Fotos selbst, `raw` ein RAW-Partner aus seinem Quellordner,
+    `sidecar` eine Bearbeitungsdatei (`.xmp`). Die Art entscheidet, welche Zaehler des Laufs sich
+    bewegen: Foto- und Fehlerzaehler zaehlen nur `photo`, die RAW-Zaehler nur `raw`."""
+
+    PHOTO = "photo"
+    RAW = "raw"
+    SIDECAR = "sidecar"
+
+
 class ExportRun(Base):
     """Ein Export-Lauf: die Endauswahl eines Projekts als neuer Ordner auf OpenCloud.
 
@@ -1565,7 +1577,12 @@ class ExportRun(Base):
     `FinalSelectionDecision`. Der Lauf traegt den Zielpfad (`target_path`) und die Bilanz
     (`photo_count`/`exported_count`/`failed_count`); die Einzelfehler je Foto stehen in
     `export_photos.error`. Ein Lauf mit Teilfehlern endet trotzdem `success` - nur ein fataler
-    Fehler (Zielordner nicht anlegbar, OpenCloud nicht erreichbar) endet `failed`."""
+    Fehler (Zielordner nicht anlegbar, OpenCloud nicht erreichbar) endet `failed`.
+
+    `include_raw` ist die Wahl des Ausloesers; der Worker liest sie von DIESER Zeile und bekommt
+    sie nicht als Job-Argument. `raw_count`/`raw_exported_count` zaehlen ausschliesslich
+    `kind=raw`; die drei Fotozahlen bleiben unberuehrt von Begleitdateien. Ein Lauf ohne Listing
+    (`include_raw=false`) traegt in beiden RAW-Zaehlern `0`."""
 
     __tablename__ = "export_runs"
 
@@ -1583,6 +1600,9 @@ class ExportRun(Base):
     photo_count: Mapped[int] = mapped_column(default=0, server_default="0")
     exported_count: Mapped[int] = mapped_column(default=0, server_default="0")
     failed_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    include_raw: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
+    raw_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    raw_exported_count: Mapped[int] = mapped_column(default=0, server_default="0")
     error_message: Mapped[str | None] = mapped_column(default=None)
     # Fortschritts-Watchdog, analog ScanRun.last_progress_at: server-seitig defaultet, sonst gaelte
     # ein frisch angelegter Lauf sofort als Stillstand. Periodisch zwischen-committet
@@ -1607,7 +1627,11 @@ class ExportPhoto(Base):
     was das `COPY` bewiesen hat: nur der Erfolgszweig des Workers setzt es. `photo_id` ist
     NULLABLE: ein spaeter geloeschtes Foto laesst den Schnappschuss stehen - "welche Auswahl wohin
     exportiert wurde" bleibt nachvollziehbar, auch wenn die Quelle verschwindet. `error` ist
-    nullable und traegt die Fehlermeldung eines fehlgeschlagenen `COPY`; der Lauf laeuft weiter."""
+    nullable und traegt die Fehlermeldung eines fehlgeschlagenen `COPY`; der Lauf laeuft weiter.
+
+    `kind` unterscheidet Foto-, RAW- und Bearbeitungsdatei-Zeile. Eine Begleitzeile traegt die
+    `photo_id` ihres Fotos und dieselben Felder wie eine Fotozeile; `copied` und `error` gelten
+    je Zeile, nicht je Foto."""
 
     __tablename__ = "export_photos"
 
@@ -1622,6 +1646,16 @@ class ExportPhoto(Base):
         default=None,
     )
     relative_path: Mapped[str]
+    kind: Mapped[ExportPhotoKind] = mapped_column(
+        SQLEnum(
+            ExportPhotoKind,
+            native_enum=False,
+            length=10,
+            values_callable=lambda members: [member.value for member in members],
+        ),
+        default=ExportPhotoKind.PHOTO,
+        server_default="photo",
+    )
     # Nur das Anlegen der Zeile schreibt diesen Wert (worker/export.py) - ein zweiter Schreiber
     # benennt einen bestehenden Lauf um und zerstoert die Rueckverfolgbarkeit.
     destination_path: Mapped[str]

@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as exportApi from '../api/export'
@@ -20,6 +20,7 @@ function makeWrapper() {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(exportApi.getExportPreview).mockResolvedValue({ photo_count: 3 })
+  vi.mocked(exportApi.getExportRawPreview).mockResolvedValue({ raw_count: 2 })
   vi.mocked(exportApi.getExportRun).mockResolvedValue({
     id: 1,
     status: 'success',
@@ -44,7 +45,7 @@ describe('useExport', () => {
     vi.mocked(useTriggerConfirmation.useTriggerConfirmation).mockReturnValue([false, setAwaiting])
     vi.mocked(exportApi.triggerExport).mockRejectedValue(new Error('Fehler beim Auslösen'))
 
-    const { result } = renderHook(() => useExport(7), { wrapper: makeWrapper() })
+    const { result } = renderHook(() => useExport(7, false), { wrapper: makeWrapper() })
 
     await expect(result.current.trigger.mutateAsync()).rejects.toThrow('Fehler beim Auslösen')
 
@@ -58,10 +59,43 @@ describe('useExport', () => {
     vi.mocked(useTriggerConfirmation.useTriggerConfirmation).mockReturnValue([false, setAwaiting])
     vi.mocked(exportApi.triggerExport).mockResolvedValue({ status: 'queued' })
 
-    const { result } = renderHook(() => useExport(7), { wrapper: makeWrapper() })
+    const { result } = renderHook(() => useExport(7, false), { wrapper: makeWrapper() })
 
     await result.current.trigger.mutateAsync()
 
     expect(setAwaiting).not.toHaveBeenCalled()
+  })
+
+  it('sendet die aktuelle RAW-Wahl an den Auslöser', async () => {
+    vi.mocked(exportApi.triggerExport).mockResolvedValue({ status: 'queued' })
+
+    const { result } = renderHook(() => useExport(7, true), { wrapper: makeWrapper() })
+
+    await result.current.trigger.mutateAsync()
+
+    expect(exportApi.triggerExport).toHaveBeenCalledWith(7, true)
+  })
+
+  it('fragt die RAW-Zahl bei eingeschaltetem Schalter und nicht leerer Auswahl', async () => {
+    const { result } = renderHook(() => useExport(7, true), { wrapper: makeWrapper() })
+
+    await waitFor(() => expect(exportApi.getExportRawPreview).toHaveBeenCalledWith(7))
+    await waitFor(() => expect(result.current.rawPreview.data).toEqual({ raw_count: 2 }))
+  })
+
+  it('fragt die RAW-Zahl nicht bei ausgeschaltetem Schalter', async () => {
+    const { result } = renderHook(() => useExport(7, false), { wrapper: makeWrapper() })
+
+    await waitFor(() => expect(result.current.preview.data).toEqual({ photo_count: 3 }))
+    expect(exportApi.getExportRawPreview).not.toHaveBeenCalled()
+  })
+
+  it('fragt die RAW-Zahl nicht bei leerer Auswahl', async () => {
+    vi.mocked(exportApi.getExportPreview).mockResolvedValue({ photo_count: 0 })
+
+    const { result } = renderHook(() => useExport(7, true), { wrapper: makeWrapper() })
+
+    await waitFor(() => expect(result.current.preview.data).toEqual({ photo_count: 0 }))
+    expect(exportApi.getExportRawPreview).not.toHaveBeenCalled()
   })
 })

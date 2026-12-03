@@ -25,6 +25,9 @@ function run(overrides: Partial<ExportRunSummary> = {}): ExportRunSummary {
     photo_count: 3,
     exported_count: 3,
     failed_count: 0,
+    include_raw: false,
+    raw_count: 0,
+    raw_exported_count: 0,
     error_message: null,
     cancel_requested_at: null,
     ...overrides,
@@ -34,6 +37,7 @@ function run(overrides: Partial<ExportRunSummary> = {}): ExportRunSummary {
 const PHOTO: ExportPhotoOut = {
   source_path: 'Quelle/a.jpg',
   destination_path: '2026-11-01/2026-11-01_001_Split.jpg',
+  kind: 'photo',
   copied: true,
   error: null,
 }
@@ -183,5 +187,23 @@ describe('ExportArchive', () => {
     const dialog = screen.getByRole('dialog')
     const toggle = within(dialog).getByRole('button', { name: /Zuordnung anzeigen/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('ExportArchive: RAW-Zeile', () => {
+  it('zeigt die RAW-Zeile nur bei vorhandenem Zielpfad', () => {
+    setup([run({ include_raw: true, raw_count: 3, raw_exported_count: 2 })])
+
+    render(<ExportArchive projectId={1} open onClose={vi.fn()} />)
+
+    expect(screen.getByText('2 von 3 RAW-Dateien mitgenommen')).toBeVisible()
+  })
+
+  it('zeigt ohne Zielpfad keine RAW-Zeile', () => {
+    setup([run({ status: 'cancelled', target_path: null, include_raw: true, raw_count: 3 })])
+
+    render(<ExportArchive projectId={1} open onClose={vi.fn()} />)
+
+    expect(screen.queryByText(/RAW-Dateien/)).not.toBeInTheDocument()
   })
 })

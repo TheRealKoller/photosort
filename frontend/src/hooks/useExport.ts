@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { getExportPreview, getExportRun, listExportRuns, triggerExport } from '../api/export'
+import {
+  getExportPreview,
+  getExportRawPreview,
+  getExportRun,
+  listExportRuns,
+  triggerExport,
+} from '../api/export'
 import { operationsQueryKey } from '../api/operations'
 import type { ExportRunSummary } from '../api/types'
 import { useProjectQuery } from './useProjects'
@@ -42,12 +48,14 @@ export function useExportRuns(projectId: number, open: boolean) {
  * Der Export der Endauswahl: die Antworten der Story an derselben Stelle.
  *
  * - Anzahl VORHER: `getExportPreview` (server-autoritativ, exakt die Menge, die der Export nimmt).
+ *   Die RAW-Zahl ist ein EIGENER Abruf: er läuft nur bei eingeschaltetem Schalter und nicht
+ *   leerer Auswahl, damit die Fotozahl nie an der Erreichbarkeit von OpenCloud hängt.
  * - Laufzustand WAEHREND: `ProjectOut.last_export_run` ueber `useProjectQuery` (pollt bei
  *   `status === "running"`, Muster `last_scan`); `useTriggerConfirmation` ueberbrueckt das Fenster
  *   zwischen 202 und erstem bestaetigendem Poll.
  * - Bestaetigung DANACH: der letzte Lauf plus `getExportRun` fuer die vollstaendige Zuordnung.
  */
-export function useExport(projectId: number) {
+export function useExport(projectId: number, includeRaw: boolean) {
   const queryClient = useQueryClient()
 
   const project = useProjectQuery(projectId)
@@ -55,6 +63,12 @@ export function useExport(projectId: number) {
   const preview = useQuery({
     queryKey: ['export-preview', projectId],
     queryFn: () => getExportPreview(projectId),
+  })
+
+  const rawPreview = useQuery({
+    queryKey: ['export-preview-raw', projectId],
+    queryFn: () => getExportRawPreview(projectId),
+    enabled: includeRaw && (preview.data?.photo_count ?? 0) > 0,
   })
 
   const lastRun: ExportRunSummary | null = project.data?.last_export_run ?? null
@@ -70,7 +84,7 @@ export function useExport(projectId: number) {
   )
 
   const trigger = useMutation({
-    mutationFn: () => triggerExport(projectId),
+    mutationFn: () => triggerExport(projectId, includeRaw),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId] })
       // Der angenommene Vorgang steht sofort in der Projektleiste.
@@ -87,5 +101,5 @@ export function useExport(projectId: number) {
     lastRun !== null && lastRun.status !== 'running' && lastRun.status !== 'queued',
   )
 
-  return { project, preview, trigger, lastRun, runDetail, awaiting, setAwaiting }
+  return { project, preview, rawPreview, trigger, lastRun, runDetail, awaiting, setAwaiting }
 }

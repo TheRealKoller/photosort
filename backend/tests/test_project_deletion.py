@@ -123,8 +123,12 @@ async def test_delete_projects_removes_every_row_of_the_given_project(
     await delete_projects(db_session, [doomed.project_id])
     await db_session.commit()
 
-    for table_name in sorted(tables_reachable_from_projects()):
-        assert await count_rows(db_session, table_name) == 1, (
+    # Spec 0600: der Graph traegt je Projekt ZWEI `export_photos` - die Fotozeile und eine
+    # Begleitzeile. Beide muessen der Loeschung folgen, deshalb wird die Zahl hier erwartet.
+    expected_rows = {table_name: 1 for table_name in tables_reachable_from_projects()}
+    expected_rows["export_photos"] = 2
+    for table_name in sorted(expected_rows):
+        assert await count_rows(db_session, table_name) == expected_rows[table_name], (
             f"{table_name}: es sollte genau die Zeile von '{kept.project_name}' uebrig bleiben."
         )
     assert await count_rows(db_session, "projects") == 1

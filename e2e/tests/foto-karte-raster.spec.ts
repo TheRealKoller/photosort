@@ -17,6 +17,13 @@ import { DEMO_PROJECTS, demoProjectId, photoTiles } from '../lib/demo.ts'
 import { readOwnDraftStates, restoreOwnDraftStates } from '../lib/draft.ts'
 import { expect, test } from '../lib/fixtures.ts'
 
+test.use({
+  expectedServerErrors: [
+    // Der Pruefstack laeuft ohne OpenCloud; die RAW-Vorschau der Endauswahl antwortet fail-closed.
+    { urlPattern: /\/api\/projects\/\d+\/export-preview\/raw$/, status: 503 },
+  ],
+})
+
 const VIEWPORT_HEIGHT = 900
 const WIDTHS = [360, 1280] as const
 const TOLERANCE = 1

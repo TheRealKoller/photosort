@@ -566,8 +566,11 @@ async def test_delete_project_leaves_rows_of_another_project_untouched(
     response = await _delete_project(authenticated_api_client, doomed.project_id, "Weg")
 
     assert response.status_code == 204
+    # Spec 0600: Fotozeile plus Begleitzeile je Projekt - beide bleiben beim fremden Projekt.
+    expected_rows = {table_name: 1 for table_name in DEPENDENT_TABLES}
+    expected_rows["export_photos"] = 2
     for table_name in DEPENDENT_TABLES:
-        assert await count_rows(db_session, table_name) == 1, table_name
+        assert await count_rows(db_session, table_name) == expected_rows[table_name], table_name
     assert await count_rows(db_session, "projects") == 1
 
 

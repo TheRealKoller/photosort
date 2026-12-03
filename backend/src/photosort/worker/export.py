@@ -18,16 +18,26 @@ import photosort.worker._runs as runs
 from photosort.config import settings
 from photosort.db import async_session_factory
 from photosort.events import EventSpan
-from photosort.export_plan import EventFacts, ExportEntry, PlannedPhoto, plan_export
+from photosort.export_plan import (
+    EventFacts,
+    ExportEntry,
+    PlannedPhoto,
+    parent_folder,
+    plan_companions,
+    plan_export,
+)
+from photosort.export_source import list_parent_folders, resolve_project_drive
 from photosort.final_selection import IncludedSelection, included_photos
 from photosort.models import (
     Event,
     ExportPhoto,
+    ExportPhotoKind,
     ExportRun,
     ExportRunStatus,
     Project,
 )
 from photosort.opencloud.client import OpenCloudClient, OpenCloudError, join_remote_path
+from photosort.opencloud.webdav_xml import DavEntry
 from photosort.run_cancel import cancel_requested
 
 
@@ -40,6 +50,10 @@ class ExportClient(Protocol):
     async def mkcol(self, webdav_url: str, path: str) -> None: ...
 
     async def copy(self, webdav_url: str, source_path: str, dest_url: str) -> None: ...
+
+    async def list_folder(
+        self, webdav_url: str, path: str = "", depth: str = "1"
+    ) -> list[DavEntry]: ...
 
 
 # Der feste Wurzelordner des Exports - eine Modulkonstante, KEIN Env-Parameter. Er begrenzt den
@@ -58,6 +72,11 @@ EXPORT_FOLDER_NAME_MAX_LENGTH = 200
 # Abbruch mitten im Lauf verliert so hoechstens die Ergebnisse des letzten Blocks statt des ganzen
 # Laufs.
 EXPORT_COMMIT_BATCH_SIZE = 50
+
+
+class _ListingCancelled(Exception):
+    """Abbruchwunsch waehrend der Ordnerermittlung. Bricht ueber die `TaskGroup` des Listings die
+    uebrigen Ordner ab; der Lauf endet `cancelled`, bevor irgendetwas geschrieben wurde."""
 
 
 # Die C0/C1-Steuerzeichen, die aus dem Ordnernamen entfernt werden. U+007F (DEL) ist C0, U+0080-
@@ -145,6 +164,54 @@ def _export_overlaps_scan_root(opencloud_path: str) -> bool:
     return opencloud_path.strip("/") == ""
 
 
+async def _plan_companion_rows(
+    session: AsyncSession,
+    client: ExportClient,
+    run: ExportRun,
+    webdav_url: str,
+    plan: list[PlannedPhoto],
+) -> dict[int, list[ExportPhoto]] | None:
+    """Listet die Elternordner, legt die Begleitzeilen an und committet sie samt `raw_count` -
+    der ZWEITE Plan-Commit, VOR dem ersten Schreibzugriff. `None` heisst: Abbruchwunsch waehrend
+    der Ordnerermittlung.
+
+    Jeder fertige Ordner committet `last_progress_at`: Sonst schloesse der Stillstands-Waechter eine
+    lange Ordnerermittlung als haengend ab, waehrend der Lauf danach noch `MKCOL`/`COPY` absetzte.
+    Derselbe Punkt liest den Abbruchwunsch."""
+
+    async def note_listing_progress(_folder: str) -> None:
+        run.last_progress_at = runs.now_utc()
+        await session.commit()
+        if await cancel_requested(session, run):
+            raise _ListingCancelled
+
+    try:
+        folder_names = await list_parent_folders(
+            client,
+            webdav_url,
+            (parent_folder(planned.relative_path) for planned in plan),
+            on_folder_listed=note_listing_progress,
+        )
+    except _ListingCancelled:
+        return None
+    companions = plan_companions(plan, folder_names)
+    rows_by_photo: dict[int, list[ExportPhoto]] = {}
+    for companion in companions:
+        row = ExportPhoto(
+            export_run_id=run.id,
+            photo_id=companion.photo_id,
+            kind=ExportPhotoKind(companion.kind),
+            relative_path=companion.relative_path,
+            destination_path=companion.destination_path,
+            copied=False,
+        )
+        session.add(row)
+        rows_by_photo.setdefault(companion.photo_id, []).append(row)
+    run.raw_count = sum(1 for companion in companions if companion.kind == "raw")
+    await session.commit()
+    return rows_by_photo
+
+
 async def run_export(
     session: AsyncSession,
     client: ExportClient,
@@ -204,27 +271,34 @@ async def run_export(
 
     # Vor dem `try`, damit beide Fehlerpfade die Zaehler-Standorte kennen. Eine Zeile, deren
     # Endung ausserhalb `IMAGE_EXTENSIONS` liegt, ist schon jetzt ein Einzelfehler - sie wird nie
-    # kopiert.
+    # kopiert. Foto- und Fehlerzaehler zaehlen nur `photo`, `raw_exported_count` nur `raw`.
     exported = 0
     failed = sum(1 for planned in plan if planned.error is not None)
+    raw_exported = 0
+    copy_count = 0
+    companions_by_photo: dict[int, list[ExportPhoto]] = {}
+
+    def note_progress() -> None:
+        run.exported_count = exported
+        run.failed_count = failed
+        run.raw_exported_count = raw_exported
+        run.last_progress_at = runs.now_utc()
 
     try:
-        drive = await client.resolve_drive(settings.opencloud_drive_name or None)
-        # Der Export gehoert auf die WebDAV-URL des am PROJEKT persistierten `opencloud_drive_id`,
-        # nie auf den globalen Config-Namen. Weicht die Konfiguration zwischen Scan und Export ab,
-        # faellt der Lauf hier VOR jedem Schreibzugriff aus - ein stiller COPY aus einem fremden
-        # Space waere ein Vertraulichkeits-/Integritaetsbruch.
-        if drive.id != project.opencloud_drive_id:
-            raise OpenCloudError(
-                f"OpenCloud-Space der Konfiguration ({drive.id!r}) weicht vom Projekt "
-                f"({project.opencloud_drive_id!r}) ab."
-            )
+        drive = await resolve_project_drive(client, project)
         if _export_overlaps_scan_root(project.opencloud_path):
             raise OpenCloudError(
                 "Das Projekt scannt die Drive-Wurzel; ein Export dorthin wuerde die Kopien beim "
                 "naechsten Scan als neue Fotos importieren."
             )
         webdav_url = drive.webdav_url
+
+        if run.include_raw:
+            planned_rows = await _plan_companion_rows(session, client, run, webdav_url, plan)
+            if planned_rows is None:
+                await runs.finish_cancelled(session, run)
+                return run
+            companions_by_photo = planned_rows
 
         await client.mkcol(webdav_url, EXPORT_ROOT_FOLDER)
         await client.mkcol(webdav_url, target_path)
@@ -241,7 +315,7 @@ async def run_export(
         for day in day_folders:
             await client.mkcol(webdav_url, f"{target_path}/{day}")
 
-        for index, planned in enumerate(plan):
+        for planned in plan:
             if await cancel_requested(session, run):
                 break
             snapshot = snapshots[planned.photo_id]
@@ -249,9 +323,9 @@ async def run_export(
                 try:
                     # Das Ziel laeuft AUSSCHLIESSLICH ueber `join_remote_path` - nie manuelle
                     # Konkatenation roher Namen (Security Muss gegen Header-Injection und
-                    # `..`-Ausbruch). Der Aufruf steht INNERHALB des je-Foto-try: ein Foto,
-                    # dessen Quellpfad die Regeln verletzt, scheitert als Einzelfehler in
-                    # `export_photos.error`, nie bricht es den Lauf ab.
+                    # `..`-Ausbruch). Der Aufruf steht INNERHALB des je-Zeile-try: eine Quelle,
+                    # deren Pfad die Regeln verletzt, scheitert als Einzelfehler in
+                    # `export_photos.error`, nie bricht sie den Lauf ab.
                     dest_url = join_remote_path(
                         webdav_url, f"{target_path}/{planned.destination_path}"
                     )
@@ -261,15 +335,36 @@ async def run_export(
                 except OpenCloudError as exc:
                     failed += 1
                     snapshot.error = str(exc)
-            run.exported_count = exported
-            run.failed_count = failed
-            run.last_progress_at = runs.now_utc()
-            if (index + 1) % EXPORT_COMMIT_BATCH_SIZE == 0:
-                await session.commit()
+                copy_count += 1
+                note_progress()
+                if copy_count % EXPORT_COMMIT_BATCH_SIZE == 0:
+                    await session.commit()
 
+            # Foto fuer Foto: erst das Foto, dann seine RAW-Partner, dann seine
+            # Bearbeitungsdateien. Jede Zeile hat ihr eigenes `COPY` und ihren eigenen Fehler;
+            # die Abbruchpruefung steht vor JEDEM `COPY`, weil RAW-Kopien gross sind.
+            for companion_snapshot in companions_by_photo.get(planned.photo_id, []):
+                if await cancel_requested(session, run):
+                    break
+                try:
+                    dest_url = join_remote_path(
+                        webdav_url, f"{target_path}/{companion_snapshot.destination_path}"
+                    )
+                    await client.copy(webdav_url, companion_snapshot.relative_path, dest_url)
+                    companion_snapshot.copied = True
+                    if companion_snapshot.kind is ExportPhotoKind.RAW:
+                        raw_exported += 1
+                except OpenCloudError as exc:
+                    companion_snapshot.error = str(exc)
+                copy_count += 1
+                note_progress()
+                if copy_count % EXPORT_COMMIT_BATCH_SIZE == 0:
+                    await session.commit()
+
+        note_progress()
         if await cancel_requested(session, run):
             # Der bis hierher erzielte Stand wird committet, BEVOR finish_cancelled zurueckrollt -
-            # Zielpfad und Kopierzahl bleiben sichtbar, damit der Ordner auffindbar ist.
+            # Zielpfad, Kopierzahl und RAW-Zaehler bleiben sichtbar.
             await session.commit()
             await runs.finish_cancelled(session, run)
             return run
@@ -281,6 +376,7 @@ async def run_export(
         # failed-Bericht bildet so die real erfolgten COPYs ab.
         run.exported_count = exported
         run.failed_count = failed
+        run.raw_exported_count = raw_exported
         run.last_progress_at = runs.now_utc()
         await session.commit()
         await runs.fail_export_run(
@@ -290,6 +386,7 @@ async def run_export(
     except Exception as exc:
         run.exported_count = exported
         run.failed_count = failed
+        run.raw_exported_count = raw_exported
         run.last_progress_at = runs.now_utc()
         await session.commit()
         await runs.fail_export_run(session, run, str(exc))
