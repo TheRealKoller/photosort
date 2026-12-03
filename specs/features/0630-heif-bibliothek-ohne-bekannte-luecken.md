@@ -1,6 +1,6 @@
 # 0630 - HEIC-Fotos ohne bekannte Sicherheitslücken der HEIF-Bibliothek dekodieren
 
-**Status:** Accepted
+**Status:** Implemented ([PR #681](https://github.com/TheRealKoller/photosort/pull/681))
 **Erstellt:** 2026-12-03
 **Bezug:** [Issue #630](https://github.com/TheRealKoller/photosort/issues/630), ADR
 [`0142`](../decisions/0142-heic-dekodierung-ueber-pillow-heif.md)
