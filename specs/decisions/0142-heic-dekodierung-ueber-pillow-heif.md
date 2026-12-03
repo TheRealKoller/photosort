@@ -79,3 +79,21 @@ und neu eingelesen.
 - Tests erzeugen HEIC-Dateien im Speicher über pillow-heif; es wird kein Binär-Fixture
   eingecheckt.
 - Bestehende Projekte bleiben bis zum Neu-Einlesen ohne HEIC-Vorschauen (Entscheidung 4).
+
+## Nachtrag (2026-12-03): Auflage `decode_threads=0` entfällt
+
+Die **Entscheidung** oben bleibt unverändert: `pillow-heif` ist die einzige neue Abhängigkeit, die
+Registrierung liegt allein in `photosort/image_codecs.py`, und Pillow bleibt der alleinige
+Bild-I/O-Weg. Nur die Übergangsauflage aus den Konsequenzen fällt: `pillow-heif` 1.9.0 (2026-11-25)
+bringt libheif 1.23.7 mit, das GHSA-35mc-3887-rr37, GHSA-rcqc-842v-m26h und die CPU-Amplifikation
+über abgeleitete Bilder schließt (Pixelbudget je Decode, höchstens 8 Bilder und 32 Transformationen
+je Decode, keine Grid-Tiles außerhalb des Bildes). `register_heif_opener()` wird deshalb ohne
+Argument aufgerufen.
+
+**Was gilt:** `backend/pyproject.toml` fordert `pillow-heif>=1.9.0` — die erste Version mit
+libheif 1.23.7; ein Test prüft die gebündelte libheif-Version, nicht die des Wrappers. **Wofür:**
+Image (frische Auflösung aus den Dependencies) und CI (Auflösung aus `backend/uv.lock`) hängen
+beide an dieser Untergrenze. **Bei Verletzung:** Eine gesenkte Untergrenze lässt libheif ≤ 1.23.6
+wieder zu; dann ist der parallele Decode-Pfad wieder ausnutzbar und `decode_threads=0` muss
+zurückkehren, samt neuer Bewertung der CPU-Amplifikation. Das Sicherheitskonzept führt den
+HEIC-Abschnitt auf diesem Stand.
