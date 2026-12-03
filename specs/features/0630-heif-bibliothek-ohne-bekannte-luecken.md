@@ -87,9 +87,11 @@ Sicherheitsrelevant: ein nativer Decoder für fremde Dateien wird angehoben, ein
   (GHSA-rcqc-842v-m26h). Die Auflage hat damit keinen Grund mehr; das Restrisiko ist geschlossen.
 - **Parallele Dekodierung:** Ohne Argument nutzt `pillow-heif` mehrere Threads je Bild; die Last
   steigt um einen festen Faktor, nicht mit dem Dateiinhalt.
-- **Grenzen unverändert:** Exception → `None` ohne Laufabbruch; ein Hänger im Decoder beendet der
-  Heartbeat-Watchdog des Laufs; HEIC verlässt den Server nie; Eingaben nur aus dem eigenen
-  OpenCloud-Speicher.
+- **Grenzen unverändert:** Exception → `None` ohne Laufabbruch; ein nie zurückkehrender Decoder
+  blockiert die Event-Loop des Workers, und der Heartbeat-Watchdog (`reap_stalled_runs`, arq-Cron
+  im selben Prozess) kann erst beim nächsten möglichen Lauf greifen — er finalisiert dann den
+  Lauf-Status, garantiert aber weder den Abbruch des Decoders noch ein CPU-Zeitlimit; HEIC
+  verlässt den Server nie; Eingaben nur aus dem eigenen OpenCloud-Speicher.
 - **Lieferkette:** Das Backend-Image löst frisch aus `[project].dependencies` auf, CI aus `uv.lock`.
   Die Untergrenze in `pyproject.toml` ist die eine Schranke für beide Wege.
 
