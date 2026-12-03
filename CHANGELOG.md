@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.57.1](https://github.com/TheRealKoller/photosort/compare/v0.57.0...v0.57.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **backend:** HEIC-Dekodierung auf pillow-heif 1.9.0 mit libheif 1.23.7 anheben (Spec 0630) ([#681](https://github.com/TheRealKoller/photosort/issues/681)) ([c2e7641](https://github.com/TheRealKoller/photosort/commit/c2e7641b4b80118dd6328bda64d200ef34be4dc2))
+
 ## [0.57.0](https://github.com/TheRealKoller/photosort/compare/v0.56.0...v0.57.0) (2026-12-03)
 
 
