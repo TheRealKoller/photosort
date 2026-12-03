@@ -6,6 +6,7 @@
 **Nachtrag 2026-11-16 (Spec [`0652`](../features/0652-pruefungen-pruefen-die-wirkung.md), ADR [`0148`](../decisions/0148-der-rote-waechtertest-traegt-eine-aussage-oder-eine-form.md)):** Die Repo-Wächter tragen drei Prüfklassen statt einer Formprüfung je Schreibweise; ein Verletzungsbeleg je Invariante und eine maschinelle Bilanz ersetzen die Negativtests (siehe Abschnitt „Repo-Konfiguration & Dokumentation").
 **Nachtrag 2026-11-23 (Spec [`0650`](../features/0650-ci-unter-fuenf-minuten.md), ADR [`0151`](../decisions/0151-ci-unter-fuenf-minuten-shards-mit-einem-aggregator.md)):** Backend und e2e laufen je in Shards; der geforderte Kontext ist der Aggregator, der `needs` auf alle Shards hält, `if: always()` trägt und die Vereinigung bewertet. Die Testmenge bleibt quelltextgleich, die Coverage-Schwelle gilt auf der Vereinigung, und die blockierende Reichweite ist selbst eine Invariante (siehe „Repo-Konfiguration & Dokumentation“).
 **Nachtrag 2026-11-26 (Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md), ADR [`0153`](../decisions/0153-typen-aus-der-schnittstellenbeschreibung.md)):** Der API-Vertrag wird als erzeugtes, eingechecktes Artefakt geführt und in drei Stufen geprüft (geparste Strukturen gegen `create_app().openapi()`, `api:check` in `typecheck`, `tsc` an der Aufrufstelle); die Meldung jeder Stufe nennt ihren Nachführschritt, und der Wächter `test_frontend_typen.py` prüft die erzeugten Typen statt der Handschrift (siehe „Vertragsartefakt und Nachführkette").
+**Nachtrag 2026-12-03 (Story [`#630`](https://github.com/TheRealKoller/photosort/issues/630), ADR [`0142`](../decisions/0142-heic-dekodierung-ueber-pillow-heif.md)):** Hebt eine Sicherheitsanhebung ein Wheel mit gebündelter nativer Bibliothek an, prüft ein Test die installierte Version der gebündelten Komponente gegen die Fix-Version; die Korrekturen selbst werden nicht nachgestellt, der durch eine entfallende Übergangsauflage geänderte eigene Pfad bekommt einen Nicht-Regressions-Test (siehe „Sicherheitsanhebung einer Abhängigkeit mit gebündelter nativer Bibliothek").
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil das Dokument je Testgegenstand das
 Muster führt, das beim nächsten gleichartigen Fall wiederverwendet wird — und die benannten
 Lücken, die nirgends sonst stehen.
@@ -1191,6 +1192,36 @@ meldet. Acht Muster:
 
 Gilt als Vorlage für jeden künftigen Job mit einer Schreibgrenze, für jede Verallgemeinerung
 einer Zufallsauswahl und für jeden Export, der Kennungen durch Ordnungszahlen ersetzt.
+
+### Sicherheitsanhebung einer Abhängigkeit mit gebündelter nativer Bibliothek (`image_codecs.py`, `pillow-heif`/libheif) — neu für Story [`#630`](https://github.com/TheRealKoller/photosort/issues/630) / ADR [`0142`](../decisions/0142-heic-dekodierung-ueber-pillow-heif.md)
+
+1. **Geprüft wird die gebündelte Komponente, nicht der Wrapper.** Die Lücke sitzt in libheif, die
+   Untergrenze in `pyproject.toml` nennt `pillow-heif`. Ein Test vergleicht
+   `pillow_heif.libheif_version()` mit der Fix-Version des Advisorys und nennt in der Meldung den
+   HEIC-Abschnitt des Sicherheitskonzepts und ADR 0142. Er trägt eine eigene Aussage — die
+   Zuordnung Wrapper-Version → libheif-Version, die sonst nur Prosa ist — und wird rot bei einem
+   Rückbau, der einen Auflösungskonflikt löst (pillow-heif 1.9.0 erzwingt Pillow ≥ 13), und bei
+   einem sdist-Bau gegen eine System-libheif. Ein Vergleich von `pillow_heif.__version__` mit der
+   Untergrenze wäre dagegen ein Echo der Deklaration, die `test_backend_lock_aktuell.py` bereits
+   an den Lock bindet. Der Rot-Lauf ist der Bestand vor der Anhebung und gehört in die
+   PR-Beschreibung.
+2. **Die Korrekturen selbst werden nicht nachgestellt.** Use-after-free und CPU-Erschöpfung
+   bräuchten präparierte Angriffsdateien bzw. einen Sanitizer-Build — Prüfgegenstand der
+   Bibliothek, nicht dieses Projekts. Getestet wird stattdessen der **durch die Anhebung geänderte
+   eigene Pfad**: Entfällt eine Übergangsauflage (hier `decode_threads=0`), bekommt der Pfad, den
+   sie abschaltete, einen Nicht-Regressions-Test in der Form, in der er produktiv vorkommt
+   (Grid-HEIC wie vom iPhone, Kachelgröße per `monkeypatch` auf `pillow_heif.options`, Vorbedingung
+   „die erzeugte Datei ist ein Grid", sonst prüft der Test still ein Einzelbild).
+3. **Geändertes Fremdverhalten wird nur gepinnt, wo es eine Nutzerzusage trägt** — hier: eine
+   HEIC mit unlesbarem EXIF-Item bekommt Auflösung und Vorschau. Unveränderte Fehlergrenzen bleiben
+   bei ihren bestehenden Tests; der Wechsel einer Ausnahmeklasse ist kein Testgegenstand, solange
+   der Best-effort-Block `except Exception` fängt.
+4. **Grenze:** Der Versionstest läuft gegen die Lock-Installation der CI, nicht gegen das Image
+   (bekannte Lücke „Das Image löst frisch auf", Spec 0655); dort trägt allein die Untergrenze in
+   `pyproject.toml`.
+
+Gilt als Vorlage für jede künftige Sicherheitsanhebung eines Wheels mit gebündelter nativer
+Bibliothek.
 
 ## Frontend (`frontend/`, `vitest` + Testing Library)
 
