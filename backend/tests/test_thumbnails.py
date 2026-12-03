@@ -29,6 +29,7 @@ from photosort.thumbnails import (
     thumbnail_path,
     variant_path,
 )
+from tests.support.heic import heic_with_truncated_exif
 
 
 def _jpeg_bytes(width: int, height: int) -> bytes:
@@ -291,6 +292,55 @@ def test_generate_variants_returns_none_for_broken_heic_without_writing(
     assert result is None
     assert not thumbnail_path(tmp_path, 1, "etag-heic-broken").exists()
     assert not display_path(tmp_path, 1, "etag-heic-broken").exists()
+
+
+def test_generate_variants_writes_a_grid_heic_with_overhanging_tiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1500x1000 in 512er-Kacheln: die letzte Kachelspalte und -zeile ragt ueber den Rand.
+    monkeypatch.setattr(pillow_heif.options, "GRID_TILE_SIZE", 512)
+    image = Image.new("RGB", (1500, 1000), color="blue")
+    image.paste((255, 0, 0), (0, 0, 750, 1000))
+    buffer = io.BytesIO()
+    pillow_heif.from_pillow(image).save(buffer)
+    content = buffer.getvalue()
+    assert b"grid" in content, "Vorbedingung: die Datei ist ein Grid-Bild"
+
+    result = generate_variants(tmp_path, photo_id=1, etag="etag-grid", image_bytes=content)
+
+    assert result is not None
+    assert result.aspect_ratio == pytest.approx(1.5)
+    with Image.open(display_path(tmp_path, 1, "etag-grid")) as display:
+        assert display.size == (1500, 1000)
+        left = display.convert("RGB").getpixel((5, 500))
+        right = display.convert("RGB").getpixel((1494, 500))
+    assert isinstance(left, tuple) and isinstance(right, tuple)
+    assert left[0] > 200 and left[2] < 60
+    assert right[2] > 200 and right[0] < 60
+
+
+def test_generate_variants_returns_none_for_heic_with_truncated_image_data(
+    tmp_path: Path,
+) -> None:
+    content = _heic_bytes(640, 480)
+    truncated = content[: len(content) * 2 // 3]
+
+    result = generate_variants(tmp_path, photo_id=1, etag="etag-cut", image_bytes=truncated)
+
+    assert result is None
+    assert not thumbnail_path(tmp_path, 1, "etag-cut").exists()
+    assert not display_path(tmp_path, 1, "etag-cut").exists()
+
+
+def test_generate_variants_writes_a_heic_with_a_truncated_exif_item(tmp_path: Path) -> None:
+    content = heic_with_truncated_exif(16, 12)
+
+    result = generate_variants(tmp_path, photo_id=1, etag="etag-exif", image_bytes=content)
+
+    assert result is not None
+    assert result.aspect_ratio == pytest.approx(16 / 12)
+    assert thumbnail_path(tmp_path, 1, "etag-exif").is_file()
+    assert display_path(tmp_path, 1, "etag-exif").is_file()
 
 
 def test_generate_variants_returns_none_instead_of_crashing_on_write_failure(

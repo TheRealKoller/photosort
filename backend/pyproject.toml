@@ -20,7 +20,8 @@ dependencies = [
     "pillow>=11.0",
     # HEIC/HEIF ueber denselben Pillow-Bildpfad: die Wheels bringen libheif mit,
     # damit bleibt das python:3.12-slim-Image ohne apt-Paket und ohne zweiten Dekodierweg.
-    "pillow-heif>=1.8.1",
+    # Untergrenze = erste Version mit libheif 1.23.7 (GHSA-35mc-3887-rr37 geschlossen, Decode begrenzt).
+    "pillow-heif>=1.9.0",
     "argon2-cffi>=23.1",
     "pyjwt>=2.9",
     "slowapi>=0.1.9",

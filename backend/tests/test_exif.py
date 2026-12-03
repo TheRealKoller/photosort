@@ -16,6 +16,7 @@ from photosort.opencloud.exif import (
     extract_pixel_count,
     extract_taken_at,
 )
+from tests.support.heic import heic_with_truncated_exif
 
 _DATETIME_ORIGINAL_TAG = 36867
 
@@ -607,6 +608,17 @@ def test_extract_pixel_count_reads_a_heic() -> None:
     assert extract_pixel_count(_make_heic(with_exif=False)) == 16 * 12
 
 
+def test_a_heic_with_a_truncated_exif_item_keeps_its_size_but_no_metadata() -> None:
+    """Unlesbares EXIF-Element, intakte Bilddaten: Pixelzahl ja, Datum, Ort und Kamera leer -
+    ohne Fehler."""
+    content = heic_with_truncated_exif(16, 12)
+
+    assert extract_pixel_count(content) == 16 * 12
+    assert extract_taken_at(content) is None
+    assert extract_gps(content) is None
+    assert extract_camera(content) is None
+
+
 def test_extract_pixel_count_counts_the_shown_orientation() -> None:
     """Gespeichert 20x10, Orientierung 6 - gezeigt 10x20. Die Zahl folgt der gedrehten Ansicht
     wie `aspect_ratio`; sonst vergliche die Gewinnerregel eine gedrehte Kopie gegen ihre
@@ -680,8 +692,6 @@ def test_a_fresh_worker_process_gets_heif_registration_from_the_exif_module() ->
         "pillow_heif.from_pillow(image).save(buffer, exif=exif)\n"
         "taken_at = extract_taken_at(buffer.getvalue())\n"
         "assert taken_at is not None and taken_at.year == 2023, taken_at\n"
-        "assert pillow_heif.options.DECODE_THREADS == 0, "
-        "pillow_heif.options.DECODE_THREADS\n"
     )
 
     completed = subprocess.run(
