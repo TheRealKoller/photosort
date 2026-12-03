@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.57.0](https://github.com/TheRealKoller/photosort/compare/v0.56.0...v0.57.0) (2026-12-03)
+
+
+### Features
+
+* **export:** Endauswahl in Tagesordnern chronologisch benannt exportieren (Spec 0601) ([#677](https://github.com/TheRealKoller/photosort/issues/677)) ([bc68a0d](https://github.com/TheRealKoller/photosort/commit/bc68a0df5305c190192ed78e5eb55ac32b36d7ad))
+* RAW-Partner beim Export der Endauswahl mitnehmen (Spec 0600) ([#679](https://github.com/TheRealKoller/photosort/issues/679)) ([2439177](https://github.com/TheRealKoller/photosort/commit/2439177ea5aa0d2fe1bd355a7733d9a5afc51da0))
+* Tagesstand des Album-Entwurfs je Person und Kalendertag (Spec 0659) ([#674](https://github.com/TheRealKoller/photosort/issues/674)) ([3f1c860](https://github.com/TheRealKoller/photosort/commit/3f1c860cf48ad768a0250f42ed66a09489f56f38))
+
+
+### Bug Fixes
+
+* **ausschuss:** Ausschuss-Detail nennt beim Gruppengewinner den Grund Duplikat (Spec 0541) ([#676](https://github.com/TheRealKoller/photosort/issues/676)) ([ea6eaad](https://github.com/TheRealKoller/photosort/commit/ea6eaad578037d2869b5bf2f852e465d91d4fecc))
+
 ## [0.56.0](https://github.com/TheRealKoller/photosort/compare/v0.55.0...v0.56.0) (2026-11-27)
 
 
