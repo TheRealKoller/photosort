@@ -67,7 +67,7 @@ export function AlbumDraftDay({
             onClick={onToggle}
             data-focus-key={`day-toggle-${dayKey}`}
             className={cn(
-              'h-auto min-h-11 w-full flex-wrap justify-start whitespace-normal px-2 py-1 text-left text-lg font-normal',
+              'h-auto min-h-11 w-full justify-start flex-wrap whitespace-normal px-2 py-1 text-left text-lg font-normal',
               done && 'text-text-muted',
             )}
           >
