@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api/client'
@@ -38,6 +38,7 @@ import {
   draftMotifText,
   draftOverviewText,
   draftSizeText,
+  nextOpenDayKey,
   smallerProposalText,
 } from '../utils/albumDraft'
 import {
@@ -68,6 +69,9 @@ export function toggleDayCollapse(collapsedDayKeys: Set<string>, dayKey: string)
 }
 
 type OpenPanel = { kind: 'band'; photoId: number } | { kind: 'add'; eventId: number } | null
+
+/** Wohin „Tag abschließen" springt: der nächste offene Tag oder der Abschlussbereich. */
+type DayJump = { kind: 'day'; dayKey: string; position: number } | { kind: 'closing' }
 
 export interface AlbumDraftPageProps {
   /** Test-Naht: der Beobachter der Positionsanzeige (jsdom kennt keinen). */
@@ -140,7 +144,12 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
   const collapsedKeys = collapsedDayKeys ?? new Set(dayState.days?.collapsed ?? [])
   const doneKeys = doneDayKeys ?? new Set(dayState.days?.done ?? [])
   const layoutKey = `${days.map((day) => day.dayKey).join()}|${[...collapsedKeys].join()}`
-  const position = useDraftPosition(containerRef, barRef, layoutKey, createPositionObserver)
+  const { position, jumpTo } = useDraftPosition(
+    containerRef,
+    barRef,
+    layoutKey,
+    createPositionObserver,
+  )
   const dayIndex = Math.max(
     0,
     days.findIndex((day) => day.events.some((group) => group.event.position === position)),
@@ -185,6 +194,28 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
       headingRef.current?.focus()
     }
   }, [hiddenExchange])
+
+  // Der Sprung läuft nach dem Render, in dem der abgeschlossene Tag schon zugeklappt ist, und vor
+  // dem Zeichnen - es gibt kein Bild an der alten Stelle. Fokus auf den Kopf des Ziels, nie `body`.
+  const [jump, setJump] = useState<DayJump | null>(null)
+  useLayoutEffect(() => {
+    if (jump === null) {
+      return
+    }
+    const container = containerRef.current
+    const [targetSelector, focusKey] =
+      jump.kind === 'day'
+        ? [`[data-draft-day="${jump.dayKey}"]`, `day-toggle-${jump.dayKey}`]
+        : ['[data-draft-closing]', 'draft-closing']
+    container
+      ?.querySelector<HTMLElement>(`[data-focus-key="${focusKey}"]`)
+      ?.focus({ preventScroll: true })
+    const target = container?.querySelector<HTMLElement>(targetSelector)
+    if (target) {
+      jumpTo(target, jump.kind === 'day' ? jump.position : undefined)
+    }
+    setJump(null)
+  }, [jump, jumpTo])
 
   const {
     locked,
@@ -303,6 +334,35 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
     void write.catch(() => setDaysWriteFailed(true))
   }
 
+  /**
+   * „Tag abschließen": Haken und Zuklappen im selben Render, dann der Sprung. Geschrieben wird
+   * über die zwei getrennten Tagesstand-Wege, die Markierung zuerst; ein schon zugeklappter Tag
+   * bekommt keinen Zuklapp-Schreibvorgang. Bei erledigtem Tag nur die Markierung zurück.
+   */
+  function handleCompleteDay(dayKey: string): void {
+    if (doneKeys.has(dayKey)) {
+      handleToggleDone(dayKey)
+      return
+    }
+    const nextDone = new Set(doneKeys).add(dayKey)
+    setDoneDayKeys(nextDone)
+    void dayState.markDayDone(dayKey).catch(() => setDaysWriteFailed(true))
+    if (!collapsedKeys.has(dayKey)) {
+      const nextCollapsed = new Set(collapsedKeys).add(dayKey)
+      setCollapsedDayKeys(nextCollapsed)
+      persistCollapsed(nextCollapsed)
+    }
+    const nextKey = nextOpenDayKey(dayKeys, nextDone, dayKey)
+    const nextDay = days.find((day) => day.dayKey === nextKey)
+    setJump(
+      nextDay === undefined
+        ? { kind: 'closing' }
+        : { kind: 'day', dayKey: nextDay.dayKey, position: nextDay.events[0].event.position },
+    )
+  }
+
+  const barDay = days[dayIndex]
+
   return (
     <div ref={containerRef} className="flex flex-col gap-6">
       <AlbumDraftHeader
@@ -323,6 +383,11 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
           eventCount={events.length}
           selectionPath={selectionPath}
           groupHeading={currentGroup?.heading ?? ''}
+          completeDay={{
+            heading: formatDayHeading(barDay.dayKey),
+            done: doneKeys.has(barDay.dayKey),
+            onComplete: () => handleCompleteDay(barDay.dayKey),
+          }}
           sizeText={target !== null ? draftSizeText(counts, target) : null}
           smallerProposal={smallerProposal}
         />
@@ -419,6 +484,7 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
           return (
             <AlbumDraftDay
               key={day.dayKey}
+              dayKey={day.dayKey}
               heading={formatDayHeading(day.dayKey)}
               collapsed={isCollapsed}
               count={dayCount}
@@ -427,6 +493,7 @@ export function AlbumDraftPage({ createPositionObserver }: AlbumDraftPageProps =
               onToggle={() => handleToggleDay(day.dayKey)}
               done={doneKeys.has(day.dayKey)}
               onToggleDone={() => handleToggleDone(day.dayKey)}
+              onComplete={() => handleCompleteDay(day.dayKey)}
             >
               {day.events.map((group) => {
                 const eventId = group.event.id

@@ -2,20 +2,24 @@ import type { ReactNode } from 'react'
 
 import { cn } from '../lib/utils'
 import { formatDraftPhotoCount } from '../utils/albumDraft'
+import { AlbumDraftCompleteDay } from './AlbumDraftCompleteDay'
 import { Button } from './ui/button'
 import { Checkbox } from './ui/checkbox'
 
 export interface AlbumDraftDayProps {
+  dayKey: string
   heading: string
   collapsed: boolean
   count: number
   /** Ob DIESE Person den Tag als erledigt markiert hat. */
   done: boolean
-  /** Positionshaken des zugeklappten Tages - nur dann, sonst tragen ihn die Events selbst. */
+  /** Positionshaken des Tagesabschnitts: die Position seines ersten Events. */
   firstEventPosition: number | undefined
   panelId: string
   onToggle: () => void
   onToggleDone: () => void
+  /** „Tag abschließen" am Tagesende - nur aufgeklappt sichtbar. */
+  onComplete: () => void
   children: ReactNode
 }
 
@@ -24,10 +28,12 @@ export interface AlbumDraftDayProps {
  *
  * Das Kästchen „Tag erledigt" ist ein GESCHWISTER des Klapp-Knopfs, nie darin: Ein Klick auf das
  * Kästchen klappt nicht auf oder zu, ein Klick auf den Titel setzt keinen Haken - strukturell,
- * nicht durch Abfangen von Events. Der Zustand steht als Wort `erledigt` in der Kopfzeile (auch
- * zugeklappt); die Dämpfung von Titel und Fotoanzahl ist nur die dritte, schwächste Spur.
+ * nicht durch Abfangen von Events. „Tag abschließen" am Ende des Panels ist die eine Stelle, die
+ * beides setzt. Der Zustand steht als Wort `erledigt` in der Kopfzeile (auch zugeklappt); die
+ * Dämpfung von Titel und Fotoanzahl ist nur die dritte, schwächste Spur.
  */
 export function AlbumDraftDay({
+  dayKey,
   heading,
   collapsed,
   count,
@@ -36,11 +42,13 @@ export function AlbumDraftDay({
   panelId,
   onToggle,
   onToggleDone,
+  onComplete,
   children,
 }: AlbumDraftDayProps) {
   return (
     <section
-      data-draft-position={collapsed ? firstEventPosition : undefined}
+      data-draft-day={dayKey}
+      data-draft-position={firstEventPosition}
       className="flex flex-col gap-4"
     >
       <div className="flex items-center gap-3">
@@ -57,6 +65,7 @@ export function AlbumDraftDay({
             aria-expanded={!collapsed}
             aria-controls={panelId}
             onClick={onToggle}
+            data-focus-key={`day-toggle-${dayKey}`}
             className={cn(
               'h-auto min-h-11 w-full justify-start whitespace-normal px-2 py-1 text-left text-lg font-normal',
               done && 'text-text-muted',
@@ -84,6 +93,7 @@ export function AlbumDraftDay({
       {!collapsed && (
         <div id={panelId} className="flex flex-col gap-6">
           {children}
+          <AlbumDraftCompleteDay heading={heading} done={done} onComplete={onComplete} />
         </div>
       )}
     </section>

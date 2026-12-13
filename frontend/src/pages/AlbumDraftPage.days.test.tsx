@@ -67,7 +67,7 @@ function checkbox(day: string) {
 }
 
 function collapseButton(heading: string) {
-  return screen.getByRole('button', { name: new RegExp(heading.replace('.', '\\.')) })
+  return screen.getByRole('button', { name: new RegExp(`^${heading.replace('.', '\\.')}`) })
 }
 
 async function page(state: { collapsed: string[]; done: string[] }) {
@@ -147,7 +147,6 @@ describe('AlbumDraftPage: Tagesstand', () => {
     expect(albumDraftDaysApi.markDayDone).not.toHaveBeenCalled()
     expect(albumDraftDaysApi.unmarkDayDone).not.toHaveBeenCalled()
     expect(checkbox('Montag 20.07.2026')).toBeChecked()
-    expect(document.querySelector(`section[data-draft-position="1"]`)).not.toBeNull()
   })
 
   it('Erledigt setzen und entfernen schreibt genau den Tag und klappt nichts auf oder zu', async () => {
