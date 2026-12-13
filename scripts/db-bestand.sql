@@ -7,9 +7,12 @@
 --   psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql
 -- Die Ausgabe der echten Instanz traegt Projektnamen: nicht in Issues oder Pull Requests kopieren.
 
+-- Ein Fehler in der Abfrage bricht sie ab, statt eine halbe Ausgabe zu liefern, die sich mit der
+-- vollstaendigen vergleichen liesse.
+\set ON_ERROR_STOP on
+\set QUIET 1
 -- Feste Sitzung: die Textdarstellung von Zeitstempeln, Intervallen, Gleitkommazahlen und
 -- Binaerdaten haengt sonst von Server- bzw. Client-Einstellungen ab.
-\set QUIET 1
 SET TimeZone = 'UTC';
 SET DateStyle = 'ISO, YMD';
 SET IntervalStyle = 'postgres';

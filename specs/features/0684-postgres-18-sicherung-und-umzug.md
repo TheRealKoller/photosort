@@ -91,11 +91,12 @@ unten) und ein neues Volume für die Datenbankdateien.
 
 ## Architektur / Umsetzung
 
-**Verfahren.** Sicherung = `pg_dump -Fc` der einen Anwendungsdatenbank; Wiederherstellung =
-`pg_restore --single-transaction --no-owner --no-acl` in eine bei gestopptem `backend`/`worker`
-gelöschte und neu angelegte (`dropdb --if-exists`, `createdb -O "$POSTGRES_USER"`, ohne `--force`)
-Datenbank. Umzug 16 → 18 = Sicherung auf 16, Wiederherstellung auf 18. Kein `pg_upgrade`, kein
-`pg_dumpall`.
+**Verfahren.** Sicherung = `pg_dump -Fc` der einen Anwendungsdatenbank. Wiederherstellung =
+`pg_restore --single-transaction --no-owner --no-acl` in eine neue Datenbank `photosort_neu`
+(`dropdb --if-exists`, `createdb -O "$POSTGRES_USER"`, ohne `--force`) bei gestopptem
+`backend`/`worker`; erst bei erfolgreichem Einspielen wird die Anwendungsdatenbank gelöscht und
+`photosort_neu` per `ALTER DATABASE … RENAME TO` umbenannt. Umzug 16 → 18 = Sicherung auf 16,
+Wiederherstellung auf 18. Kein `pg_upgrade`, kein `pg_dumpall`.
 
 **Compose.**
 - `docker-compose.yml`, `postgres`: `image: postgres:18-alpine`,
@@ -156,8 +157,11 @@ Prüfdatenbank.
   Log warten, `backend` stoppen, dann `public` ohne Tabellen prüfen; gekürzte Sicherung
   (`pg_restore -l` liest das Inhaltsverzeichnis noch) → Exit ≠ 0, `public` leer; Wiederherstellung
   per Anleitungsblock → Vergleich leer, Hauptversion 18, Backend gesund, altes Kennwort `200`, neues
-  nicht; zweite Wiederherstellung → Vergleich leer; `down` ohne `-v`, `up postgres` → Vergleich
-  leer; Empfindlichkeit (eine Zeile ändern → Ausgabe weicht ab); `down -v` mit Basisdatei →
+  nicht; Vergleichsblock ohne kopierte Bestandsabfrage → Exit ≠ 0 und kein „Vergleich leer";
+  zweite Wiederherstellung → Vergleich leer, und eine gekürzte Sicherung ändert den vorhandenen
+  Bestand nicht; `down` ohne `-v`, `up postgres` → Vergleich
+  leer; Empfindlichkeit (eine Zeile ändern → Prüfsumme der `tabelle|projects|`-Zeile weicht ab,
+  Zeilenzahl gleich); `down -v` mit Basisdatei →
   `<projekt>_postgres_data` existiert noch; Overlay starten → Ausgabe gleich `vorher.txt`,
   Hauptversion 16.
 - 0013-Schritt: zusätzlich Hauptversion 18.

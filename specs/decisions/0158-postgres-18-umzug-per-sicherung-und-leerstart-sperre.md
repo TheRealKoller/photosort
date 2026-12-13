@@ -27,10 +27,12 @@ Grund: Die Datenbank trägt nur Metadaten und ist klein; ein Verfahren statt zwe
 Nachweis und künftige automatische Sicherung auf einem Weg. Rolle und Passwort der Datenbank kommen
 aus `POSTGRES_*`, die Anmeldekonten der Anwendung stehen in der Datenbank selbst.
 
-**Was gilt:** Wiederhergestellt wird nie in eine Datenbank mit Bestand — sie wird bei gestopptem
-`backend` und `worker` gelöscht und neu angelegt. `--single-transaction` macht die
-Wiederherstellung zu ganz oder gar nicht. **Bei Verletzung:** Objekte einer neueren Schemastufe
-blieben neben dem alten Stand liegen, oder ein abgebrochener Lauf hinterließe einen halben Bestand.
+**Was gilt:** Die Sicherung wird zuerst in eine neue Datenbank (`photosort_neu`) eingespielt, bei
+gestopptem `backend` und `worker`. Erst wenn das gelingt, wird die Anwendungsdatenbank gelöscht und
+die neue umbenannt; scheitert das Einspielen, bleibt der vorhandene Bestand unberührt.
+`--single-transaction` macht das Einspielen zu ganz oder gar nicht. **Bei Verletzung:** Eine
+unvollständige Sicherung löschte einen Bestand, der vorher noch intakt war, oder ein abgebrochener
+Lauf hinterließe einen halben Bestand.
 
 **Was gilt:** Vor jedem löschenden Schritt ist die Sicherung bewiesen — wiederhergestellt in eine
 Prüfdatenbank derselben Instanz, und die Bestandsabfrage `scripts/db-bestand.sql` liefert dort
@@ -40,7 +42,7 @@ Zahlformate), gibt je Tabelle Zeilenzahl und eine Prüfsumme über alle Zeilen a
 vortäuscht), je Sequenz den Stand sowie die Fotozahl je Projekt. Sie wird für jeden Lauf in den
 `postgres`-Container kopiert (`docker compose cp` bzw. Dateiupload), nicht per Bind-Mount
 eingebunden, damit Anleitung und Nachweis dieselbe Datei auf demselben Weg ausführen. **Bei
-Verletzung:** Eine unbrauchbare Sicherung fiele erst auf, nachdem der Bestand gelöscht ist.
+Verletzung:** Eine unbrauchbare Sicherung fiele erst nach dem Löschen des Bestands auf.
 
 ### 2. Jede Hauptversion bekommt ein eigenes Volume; das alte bleibt unberührt
 

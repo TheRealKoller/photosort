@@ -660,8 +660,9 @@ jobs:
             exit 1
           fi
           datei=$(docker compose $rueckweg exec -T postgres sh -c 'ls /tmp/photosort-*.dump')
+          original="${datei%.dump}.bestand.txt"
           docker compose $rueckweg cp "postgres:$datei" "$ablage/sicherung.dump"
-          docker compose $rueckweg cp postgres:/tmp/bestand-original.txt "$ablage/bestand-original.txt"
+          docker compose $rueckweg cp "postgres:$original" "$ablage/bestand-original.txt"
           cmp "$ablage/vorher.txt" "$ablage/bestand-original.txt"
           im_postgres "$rueckweg" aufraeumen
           docker compose $rueckweg down
@@ -680,23 +681,37 @@ jobs:
           test "$(hauptversion "$basis")" = "18"
           test "$(public_tabellen)" = "0"
 
-          echo "--- abgebrochene Wiederherstellung hinterlaesst keine Tabellen (AK 10c) ---"
-          groesse=$(stat -c %s "$ablage/sicherung.dump")
           # Nur das Ende abschneiden: das Inhaltsverzeichnis bleibt lesbar (pg_restore -l), die
           # letzten Datenbloecke fehlen - so bricht das Einspielen mitten in den Daten ab.
+          groesse=$(stat -c %s "$ablage/sicherung.dump")
           head -c $((groesse - 2048)) "$ablage/sicherung.dump" > "$ablage/gekuerzt.dump"
-          docker compose $basis cp "$ablage/gekuerzt.dump" "postgres:$datei"
-          docker compose $basis exec -T postgres pg_restore -l "$datei" >/dev/null
-          if im_postgres "$basis" wiederherstellen >/dev/null 2>&1; then
-            echo "gekuerzte Sicherung wurde ohne Fehler eingespielt" >&2
-            exit 1
-          fi
+          gekuerzt_einspielen() {
+            docker compose $basis cp "$ablage/gekuerzt.dump" "postgres:$datei"
+            docker compose $basis exec -T postgres pg_restore -l "$datei" >/dev/null
+            if im_postgres "$basis" wiederherstellen >/dev/null 2>&1; then
+              echo "gekuerzte Sicherung wurde ohne Fehler eingespielt" >&2
+              return 1
+            fi
+            docker compose $basis cp "$ablage/sicherung.dump" "postgres:$datei"
+          }
+
+          echo "--- abgebrochene Wiederherstellung hinterlaesst keine Tabellen (AK 10c) ---"
+          gekuerzt_einspielen
           test "$(public_tabellen)" = "0"
 
           echo "--- Wiederherstellung per Anleitung (AK 2, 3, 4) ---"
-          docker compose $basis cp "$ablage/sicherung.dump" "postgres:$datei"
           docker compose $basis cp "$ablage/bestand-original.txt" postgres:/tmp/bestand-original.txt
           im_postgres "$basis" wiederherstellen
+          echo "--- Vergleich ohne Bestandsabfrage im Container endet mit Fehler, nie leer ---"
+          docker compose $basis exec -T postgres rm -f /tmp/db-bestand.sql
+          if ausgabe=$(im_postgres "$basis" vergleichen 2>&1); then
+            echo "Vergleichsblock endet ohne Bestandsabfrage mit Exit 0" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$ausgabe" | grep -q "Vergleich leer"; then
+            echo "Vergleichsblock meldet ohne Bestandsabfrage 'Vergleich leer'" >&2
+            exit 1
+          fi
           auf_host "$basis" abfrage-kopieren
           im_postgres "$basis" vergleichen
           test "$(hauptversion "$basis")" = "18"
@@ -707,6 +722,9 @@ jobs:
 
           echo "--- zweite Wiederherstellung ueber den uebernommenen Bestand (AK 2 bestehend) ---"
           docker compose $basis stop backend
+          echo "--- gekuerzte Sicherung laesst den vorhandenen Bestand unveraendert ---"
+          gekuerzt_einspielen
+          bestand "$basis" | cmp - "$ablage/vorher.txt"
           im_postgres "$basis" wiederherstellen
           auf_host "$basis" abfrage-kopieren
           im_postgres "$basis" vergleichen
@@ -717,10 +735,15 @@ jobs:
           warte_gesund "$basis" postgres
           bestand "$basis" | cmp - "$ablage/vorher.txt"
 
-          echo "--- Empfindlichkeit: eine geaenderte Zeile faellt auf ---"
+          echo "--- Empfindlichkeit: die Pruefsumme erkennt eine geaenderte Zeile ---"
+          # Nur die Tabellenzeile von projects: der Name steht zusaetzlich in der projekt|-Zeile,
+          # die die Aenderung sonst auch ohne wirksame Pruefsumme verriete.
+          zeile_vorher=$(grep '^tabelle|projects|' "$ablage/vorher.txt")
           psql_wert "$basis" "UPDATE projects SET name = name || ' geaendert' WHERE id = (SELECT min(id) FROM projects)" >/dev/null
-          if bestand "$basis" | cmp -s - "$ablage/vorher.txt"; then
-            echo "Bestandsabfrage erkennt eine geaenderte Zeile nicht" >&2
+          zeile_nachher=$(bestand "$basis" | grep '^tabelle|projects|')
+          test "$(echo "$zeile_vorher" | cut -d'|' -f3)" = "$(echo "$zeile_nachher" | cut -d'|' -f3)"
+          if [ "$(echo "$zeile_vorher" | cut -d'|' -f4)" = "$(echo "$zeile_nachher" | cut -d'|' -f4)" ]; then
+            echo "Pruefsumme erkennt eine geaenderte Zeile nicht" >&2
             exit 1
           fi
 

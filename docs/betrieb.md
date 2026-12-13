@@ -62,10 +62,14 @@ Immer vor:
 
 ## Sicherung anlegen und prüfen
 
+Alle markierten Blöcke beginnen mit `set -eu`: Ein fehlschlagender Befehl bricht den Block ab,
+statt einen späteren Vergleich über leere Dateien „leer" ausfallen zu lassen.
+
 **1. Sicherung anlegen.** Dockhand-Terminal des Containers `postgres`:
 
 <!-- ci:sichern -->
 ```sh
+set -eu
 umask 077
 pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "/tmp/photosort-$(date +%F).dump"
 ls -l /tmp/photosort-*.dump
@@ -74,13 +78,16 @@ ls -l /tmp/photosort-*.dump
 Host-Weg:
 
 ```sh
-docker compose exec -T postgres sh -c 'umask 077
+docker compose exec -T postgres sh -c 'set -eu
+umask 077
 pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "/tmp/photosort-$(date +%F).dump"
 ls -l /tmp/photosort-*.dump'
 ```
 
 Unter `/tmp` darf danach genau eine Datei `photosort-*.dump` liegen; die folgenden Schritte
-beziehen sich auf sie.
+beziehen sich auf sie. `pg_dump` liefert einen konsistenten Schnappschuss, Änderungen **nach** dem
+Dump enthält die Sicherung aber nicht: Vor einem Schritt, der den Bestand löscht, `backend` und
+`worker` deshalb vorher stoppen. Für die laufende Routinesicherung genügt der Schnappschuss.
 
 **2. Bestandsabfrage in den Container bringen.** Die Abfrage `scripts/db-bestand.sql` aus dem
 Repository nach `/tmp/db-bestand.sql` im Container `postgres` kopieren — in Dockhand per
@@ -88,6 +95,7 @@ Dateiupload an genau diesen Pfad, auf dem Host im Verzeichnis des Stacks:
 
 <!-- ci:abfrage-kopieren -->
 ```sh
+set -eu
 docker compose cp scripts/db-bestand.sql postgres:/tmp/db-bestand.sql
 ```
 
@@ -99,37 +107,47 @@ dem Ausrollen) ist `/tmp` leer; dann diesen Schritt wiederholen.
 **3. Sicherung prüfen.** Die Datei wird in eine Prüfdatenbank `photosort_pruefung` derselben
 Instanz eingespielt, die Bestandsabfrage läuft am Original und an der Prüfdatenbank, danach wird
 die Prüfdatenbank entfernt. Die letzte Zeile muss `Vergleich leer` lauten; jede andere Ausgabe ist
-ein Unterschied, und die Sicherung taugt nicht.
+ein Unterschied, und die Sicherung taugt nicht. Die Ausgabe am Original wird als
+`/tmp/photosort-<Datum>.bestand.txt` (gleicher Name-Stamm wie die Sicherung) aufbewahrt — sie ist
+der Vergleichsmaßstab jeder späteren Wiederherstellung.
 
 <!-- ci:pruefen -->
 ```sh
+set -eu
+ziel=/tmp/$(basename /tmp/photosort-*.dump .dump).bestand.txt
 dropdb -U "$POSTGRES_USER" --if-exists photosort_pruefung
 createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" photosort_pruefung
 pg_restore --single-transaction --no-owner --no-acl -U "$POSTGRES_USER" -d photosort_pruefung /tmp/photosort-*.dump
-psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql > /tmp/bestand-original.txt
+psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql > "$ziel"
 psql -At -U "$POSTGRES_USER" -d photosort_pruefung -f /tmp/db-bestand.sql > /tmp/bestand-pruefung.txt
 dropdb -U "$POSTGRES_USER" photosort_pruefung
-diff /tmp/bestand-original.txt /tmp/bestand-pruefung.txt && echo "Vergleich leer"
+diff "$ziel" /tmp/bestand-pruefung.txt && echo "Vergleich leer"
 ```
 
 Host-Weg: derselbe Block in `docker compose exec -T postgres sh -c '…'`.
 
-**4. Herunterladen.** Die Datei `photosort-<Datum>.dump` aus `/tmp` des Containers `postgres`
-herunterladen (Dockhand: Dateien des Containers) und wie oben beschrieben ablegen. Host-Weg (das
-Datum ist das des Anlegens):
+**4. Beides herunterladen und aufbewahren.** Sicherung **und** Bestandsausgabe aus `/tmp` des
+Containers `postgres` herunterladen (Dockhand: Dateien des Containers), auf dem Host mit
+eingeschränkten Rechten, außerhalb jedes Repository-Checkouts. Host-Weg (das Datum ist das des
+Anlegens):
 
 ```sh
 umask 077
 mkdir -p ~/photosort-sicherungen
 docker compose cp postgres:/tmp/photosort-2026-12-13.dump ~/photosort-sicherungen/
+docker compose cp postgres:/tmp/photosort-2026-12-13.bestand.txt ~/photosort-sicherungen/
 ```
+
+Die beiden Dateien gehören zusammen: Die Sicherung ohne ihre Bestandsausgabe lässt sich
+wiederherstellen, aber nicht mehr gegen den Stand von damals vergleichen.
 
 **5. Im Container aufräumen.** Sicherung, Bestandsabfrage und Bestandsausgaben aus `/tmp`
 entfernen:
 
 <!-- ci:aufraeumen -->
 ```sh
-rm -f /tmp/photosort-*.dump /tmp/bestand-*.txt /tmp/db-bestand.sql
+set -eu
+rm -f /tmp/photosort-*.dump /tmp/photosort-*.bestand.txt /tmp/bestand-*.txt /tmp/db-bestand.sql
 ```
 
 ## Wiederherstellen
@@ -137,43 +155,59 @@ rm -f /tmp/photosort-*.dump /tmp/bestand-*.txt /tmp/db-bestand.sql
 Ein Ablauf für alle Fälle: in eine bestehende Instanz mit Bestand, in eine frisch aufgesetzte, und
 aus einer älteren in eine neuere PostgreSQL-Hauptversion.
 
+Die Sicherung wird **vor** jedem löschenden Schritt eingespielt: erst in eine neue Datenbank
+`photosort_neu`, und erst wenn das gelingt, ersetzt sie den Bestand. Scheitert das Einspielen —
+etwa an einer unvollständigen Datei —, bleibt der vorhandene Bestand unberührt.
+
 1. Die Dienste `backend` und `worker` stoppen (Dockhand: Container stoppen; Host-Weg:
    `docker compose stop backend worker`). `postgres` läuft weiter.
-2. Die Sicherungsdatei nach `/tmp` des Containers `postgres` hochladen; dort darf genau eine
-   Datei `photosort-*.dump` liegen. Host-Weg:
-   `docker compose cp ~/photosort-sicherungen/photosort-2026-12-13.dump postgres:/tmp/`.
-3. Datenbank leeren und Sicherung einspielen:
+2. Sicherung und ihre Bestandsausgabe nach `/tmp` des Containers `postgres` hochladen; dort darf
+   genau eine Datei `photosort-*.dump` liegen. Den Namen der Bestandsausgabe auf
+   `/tmp/bestand-original.txt` ändern, denn diese Datei erwartet der Vergleich. Host-Weg:
+
+   ```sh
+   docker compose cp ~/photosort-sicherungen/photosort-2026-12-13.dump postgres:/tmp/
+   docker compose cp ~/photosort-sicherungen/photosort-2026-12-13.bestand.txt postgres:/tmp/bestand-original.txt
+   ```
+
+   In Dockhand beide Dateien hochladen und die Bestandsausgabe dort auf `bestand-original.txt`
+   umbenennen.
+3. Die Bestandsabfrage in den Container bringen (Block „Bestandsabfrage in den Container bringen"
+   oben).
+4. Sicherung einspielen und erst nach erfolgreichem Einspielen den Bestand ersetzen:
 
 <!-- ci:wiederherstellen -->
 ```sh
+set -eu
+dropdb -U "$POSTGRES_USER" --if-exists photosort_neu
+createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" photosort_neu
+pg_restore --single-transaction --no-owner --no-acl -U "$POSTGRES_USER" -d photosort_neu /tmp/photosort-*.dump
 dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB"
-createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"
-pg_restore --single-transaction --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB" /tmp/photosort-*.dump
+psql -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE photosort_neu RENAME TO \"$POSTGRES_DB\""
 ```
 
    Host-Weg: derselbe Block in `docker compose exec -T postgres sh -c '…'`.
 
-   `dropdb` bricht ab, solange noch eine Verbindung offen ist — dann läuft noch `backend` oder
-   `worker`. `--single-transaction` sorgt dafür, dass eine abgebrochene Wiederherstellung (etwa
-   eine unvollständige Datei) keine einzige Tabelle hinterlässt; dann einfach Schritt 3 mit einer
-   intakten Datei wiederholen.
-
-4. Vergleichen, wenn die Bestandsausgabe des Originals vorliegt (beim Umzug: die beim Prüfen auf 16
-   entstandene `bestand-original.txt`, hochgeladen nach `/tmp`). Zuerst die Bestandsabfrage in den
-   Container bringen (Block „Bestandsabfrage in den Container bringen" oben), dann vergleichen. Die
-   letzte Zeile muss `Vergleich leer` lauten:
+   `--single-transaction` macht das Einspielen in `photosort_neu` zu ganz oder gar nicht: Eine
+   unvollständige Datei hinterlässt dort keine Tabelle, und die beiden letzten Befehle laufen gar
+   nicht erst. `dropdb` bricht ab, solange noch eine Verbindung offen ist — dann läuft noch
+   `backend` oder `worker`. Bleibt eine leere `photosort_neu` liegen, räumt der nächste Lauf sie
+   selbst ab.
+5. Vergleichen — gegen die Bestandsausgabe, die zur Sicherung gehört. Die letzte Zeile muss
+   `Vergleich leer` lauten:
 
 <!-- ci:vergleichen -->
 ```sh
+set -eu
 psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql > /tmp/bestand-nachher.txt
 diff /tmp/bestand-original.txt /tmp/bestand-nachher.txt && echo "Vergleich leer"
 ```
 
-5. **Erst nach leerem Vergleich** `backend` und `worker` starten. Das Backend wird ohne weiteren
+6. **Erst nach leerem Vergleich** `backend` und `worker` starten. Das Backend wird ohne weiteren
    Befehl gesund; angemeldet wird mit den Zugangsdaten aus der Sicherung — die
    `AUTH_SEED_USER*`-Werte der `.env` legen nur Konten in einer leeren Datenbank an und ändern
    kein bestehendes.
-6. Im Container aufräumen (Block „aufräumen" oben).
+7. Im Container aufräumen (Block „aufräumen" oben).
 
 ## Die Leerstart-Sperre
 
@@ -197,22 +231,25 @@ Volume `postgres_data` wird von keinem Schritt beschrieben und bleibt der Rückw
 
 1. **Automatisches Ausrollen abschalten** (Dockhand: Auto-Update/Git-Sync des Stacks aus), damit
    der neue Stand nicht vor der Sicherung läuft.
-2. **Auf 16 sichern und prüfen:** Abschnitt „Sicherung anlegen und prüfen", Schritte 1 bis 4. Die
-   Prüfung muss `Vergleich leer` liefern. Zusätzlich `/tmp/bestand-original.txt` herunterladen
-   (Host-Weg: `docker compose cp postgres:/tmp/bestand-original.txt ~/photosort-sicherungen/`).
-   Danach den Block „aufräumen" auf 16 ausführen.
-3. **Neuen Stand ausrollen** (Stack aktualisieren). Das Backend hält erwartungsgemäß an der
+2. **`backend` und `worker` stoppen** (`docker compose stop backend worker`) und bis zum Ausrollen
+   gestoppt lassen. Sonst gingen Änderungen, die nach dem Dump entstehen, beim Umzug unbemerkt
+   verloren — auf 18 käme nur der Stand des Dumps an. `postgres` läuft weiter.
+3. **Auf 16 sichern und prüfen:** Abschnitt „Sicherung anlegen und prüfen", Schritte 1 bis 4. Die
+   Prüfung muss `Vergleich leer` liefern, und Sicherung **und** Bestandsausgabe werden
+   aufbewahrt (`photosort-<Datum>.dump` und `photosort-<Datum>.bestand.txt`). Danach den Block
+   „aufräumen" auf 16 ausführen.
+4. **Neuen Stand ausrollen** (Stack aktualisieren). Das Backend hält erwartungsgemäß an der
    Leerstart-Sperre an — die neue Datenbank ist leer, der Bildcache voll. Das ist kein Fehler.
-4. **Wiederherstellen** nach dem Abschnitt „Wiederherstellen": `backend` und `worker` stoppen,
-   Sicherung **und** `bestand-original.txt` nach `/tmp` des neuen `postgres`-Containers
-   hochladen, Schritt 3, dann Schritt 4 samt Kopieren der Bestandsabfrage.
-5. **Vergleich leer?** Nur dann weiter. Sonst: Schritt 4 wiederholen oder Rückweg.
-6. **Stack starten** (`backend`, `worker`) und im Block „aufräumen" Sicherung und Bestandsausgaben
+5. **Wiederherstellen** nach dem Abschnitt „Wiederherstellen": Sicherung und Bestandsausgabe nach
+   `/tmp` des neuen `postgres`-Containers hochladen, Bestandsabfrage kopieren, Sicherung
+   einspielen, vergleichen.
+6. **Vergleich leer?** Nur dann weiter. Sonst: Schritt 5 wiederholen oder Rückweg.
+7. **Stack starten** (`backend`, `worker`) und im Block „aufräumen" Sicherung und Bestandsausgaben
    aus `/tmp` entfernen. Hauptversion prüfen:
    `psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version"` beginnt mit `18`.
-7. **Sichtprobe in der Oberfläche:** ein Projekt mit Bewertungen öffnen, die Endauswahl, einen
+8. **Sichtprobe in der Oberfläche:** ein Projekt mit Bewertungen öffnen, die Endauswahl, einen
    Album-Entwurf und die Personen ansehen — alles wie vorher.
-8. Automatisches Ausrollen wieder einschalten.
+9. Automatisches Ausrollen wieder einschalten.
 
 ### Rückweg auf 16
 
