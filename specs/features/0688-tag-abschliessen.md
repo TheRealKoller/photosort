@@ -1,6 +1,6 @@
 # 0688 - Kuratieren: Tag abschließen ohne Scrollen
 
-**Status:** Accepted
+**Status:** Implemented ([PR #690](https://github.com/TheRealKoller/photosort/pull/690))
 **Erstellt:** 2026-12-13
 **Bezug:** [Issue #688](https://github.com/TheRealKoller/photosort/issues/688)
 
