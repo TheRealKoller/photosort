@@ -18,6 +18,14 @@ docker compose up --build
   `/health`). Der `backend`-Service veröffentlicht **keinen** Host-Port; `localhost:8000` ist im
   `docker compose up`-Betrieb nicht erreichbar.
 
+**Nach dem Wechsel auf PostgreSQL 18** (Spec
+[`0684`](../specs/features/0684-postgres-18-sicherung-und-umzug.md)) startet die Datenbank auf dem
+neuen Volume `postgres18_data`, also leer. Enthält das Volume `photo_cache` eines bestehenden
+lokalen Stacks noch Bildkopien, hält das Backend an der Leerstart-Sperre an (`Leerstart-Sperre:`
+im Log von `docker compose logs backend`). Auswege: die Sicherung nach
+[`betrieb.md`](./betrieb.md) wiederherstellen, oder für einen leeren Neubeginn
+`docker compose down -v` und neu starten.
+
 Bis auf `/health` und `POST /auth/login` verlangt die API ein gültiges Login (siehe [`specs/decisions/0005-auth-implementation.md`](../specs/decisions/0005-auth-implementation.md)). Die beiden Konten werden beim ersten Start per Alembic-Seed-Migration aus `AUTH_SEED_USER1_*`/`AUTH_SEED_USER2_*` (siehe `.env.example`) angelegt.
 
 Oberfläche und API teilen sich damit eine Origin: `VITE_API_BASE_URL` (wird zur Build-Zeit ins Frontend-Bundle eingebacken) steht auf `/api`, relativ und ohne Host. Das gilt unverändert für `localhost:8080` wie für einen Deploy hinter einem eigenen Reverse-Proxy (TLS-Terminierung liegt außerhalb dieses Repos, siehe [`architecture.md`](./architecture.md)) — dort genügt **eine** Route auf den `frontend`-Container. `CORS_ALLOWED_ORIGINS` wird dafür nicht gebraucht; es bleibt für Frontends auf einer anderen Origin bestehen, etwa den Vite-Dev-Server.

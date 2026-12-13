@@ -69,3 +69,6 @@ docker-compose.override.yml
 .idea/
 *.swp
 .DS_Store
+
+# Datenbanksicherungen (docs/betrieb.md) - Vollkopie aller Daten, nie ins oeffentliche Repository
+*.dump

@@ -20,7 +20,7 @@
 # Bindung waeren es weltweit bekannte Zugangsdaten eines erreichbaren Dienstes.
 
 # Eigener Compose-Projektname (Security-Muss-Kriterium M5 der Spec): ohne ihn benutzte der
-# Pruefstack die Volumes "postgres_data"/"photo_cache" eines lokal laufenden Produktiv- oder
+# Pruefstack die Volumes "postgres18_data"/"photo_cache" eines lokal laufenden Produktiv- oder
 # Demo-Stacks mit - der Demo-Seeder liefe dann gegen dessen Datenbank und dessen Thumbnail-Cache.
 name: photosort-e2e
 
