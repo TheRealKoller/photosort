@@ -151,7 +151,8 @@ describe('AlbumDraftPage: Kopf und Abschluss', () => {
     )
 
     expect(await screen.findByText('2 Tage · 2 Events')).toBeInTheDocument()
-    expect(screen.getByText(/^Tag \d von 2 · Event \d von 2$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Tag \d von 2$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Event \d von 2$/)).toBeInTheDocument()
     expect(
       screen.getByText('2 im Album · Richtwert etwa 3 · 1 aufgenommen · 1 gestrichen'),
     ).toBeInTheDocument()
@@ -174,7 +175,7 @@ describe('AlbumDraftPage: Kopf und Abschluss', () => {
       return { observe: () => {}, disconnect: () => {} }
     }
     const { container } = renderPage({ events: [EVENT_A, EVENT_B], items: [photo(1)] }, observer)
-    await screen.findByText(/^Tag \d von 2 · Event \d von 2$/)
+    await screen.findByText(/^Tag \d von 2$/)
     const sections = [...container.querySelectorAll<HTMLElement>('[data-draft-position]')]
     const place = (secondTop: number) => {
       for (const section of sections) {
@@ -185,9 +186,31 @@ describe('AlbumDraftPage: Kopf und Abschluss', () => {
     }
 
     place(900)
-    expect(await screen.findByText('Tag 1 von 2 · Event 1 von 2')).toBeInTheDocument()
+    expect(await screen.findByText('Tag 1 von 2')).toBeInTheDocument()
+    expect(screen.getByText('Event 1 von 2')).toBeInTheDocument()
     place(0)
-    expect(await screen.findByText('Tag 2 von 2 · Event 2 von 2')).toBeInTheDocument()
+    expect(await screen.findByText('Tag 2 von 2')).toBeInTheDocument()
+    expect(screen.getByText('Event 2 von 2')).toBeInTheDocument()
+  })
+
+  it('names the day as soon as its header reaches the bar, before its first event does', async () => {
+    let report: () => void = () => {}
+    const observer: ObserverFactory = (callback) => {
+      report = callback
+      return { observe: () => {}, disconnect: () => {} }
+    }
+    const { container } = renderPage({ events: [EVENT_A, EVENT_B], items: [photo(1)] }, observer)
+    await screen.findByText(/^Tag \d von 2$/)
+    const dayTwo = container.querySelector<HTMLElement>('[data-draft-day="2026-07-21"]')!
+    for (const section of container.querySelectorAll<HTMLElement>('[data-draft-position]')) {
+      // Kante 0 (jsdom-Leiste): Tageskopf von Tag 2 an der Kante, sein erstes Event 60 px darunter.
+      const top = section === dayTwo ? 0 : section.dataset.draftPosition === '2' ? 60 : -500
+      section.getBoundingClientRect = () => ({ top }) as DOMRect
+    }
+    act(() => report())
+
+    expect(await screen.findByText('Tag 2 von 2')).toBeInTheDocument()
+    expect(screen.getByText('Event 2 von 2')).toBeInTheDocument()
   })
 
   it('shows the empty state only for a run without events, the cloud consent text first', async () => {

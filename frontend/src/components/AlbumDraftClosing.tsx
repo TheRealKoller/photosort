@@ -7,11 +7,19 @@ export interface AlbumDraftClosingProps {
   selectionPath: string
 }
 
-/** Der Abschluss des Album-Entwurfs: der Stand in Sätzen und der Weg zur Endauswahl. */
+/**
+ * Der Abschluss des Album-Entwurfs: der Stand in Sätzen und der Weg zur Endauswahl. Die
+ * Überschrift ist Fokusziel, wenn „Tag abschließen" den letzten offenen Tag abgeschlossen hat.
+ */
 export function AlbumDraftClosing({ sentences, selectionPath }: AlbumDraftClosingProps) {
   return (
-    <section className="flex flex-col items-start gap-2 border-t border-separator pt-6">
-      <h2 className="text-lg">Stand des Entwurfs</h2>
+    <section
+      data-draft-closing=""
+      className="flex flex-col items-start gap-2 border-t border-separator pt-6"
+    >
+      <h2 tabIndex={-1} data-focus-key="draft-closing" className="text-lg">
+        Stand des Entwurfs
+      </h2>
       {sentences.map((sentence) => (
         <p key={sentence} className="text-sm text-text">
           {sentence}

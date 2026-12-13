@@ -162,7 +162,7 @@ function expectCurationGrid(grid: Grid, viewport: number, label: string): void {
 }
 
 function draftGrid(page: Page): Locator {
-  return page.locator('section[data-draft-position] > ul').first()
+  return page.locator('section[data-draft-position]:not([data-draft-day]) > ul').first()
 }
 
 async function panelGrid(page: Page, trigger: Locator): Promise<Locator> {
@@ -232,7 +232,7 @@ test('Album-Entwurf: Hoch- und Querformat in einer Reihe, Band hinter der gerech
   const before = await readOwnDraftStates(page, projectId)
 
   try {
-    const sections = page.locator('section[data-draft-position]')
+    const sections = page.locator('section[data-draft-position]:not([data-draft-day])')
     let mixed: Locator | null = null
     for (let index = 0; index < (await sections.count()); index += 1) {
       const section = sections.nth(index)

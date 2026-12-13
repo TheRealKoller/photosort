@@ -12,7 +12,7 @@
  * (`lib/draft.ts`) - auch dann, wenn genau die Oberflaeche der Grund des Fehlschlags ist.
  */
 
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Response } from '@playwright/test'
 
 import { readOwnDayState, restoreOwnDayState } from '../lib/albumDraftDays.ts'
 import { DEMO_PROJECTS, demoProjectId } from '../lib/demo.ts'
@@ -52,9 +52,11 @@ test('die Kopfleiste nennt nach dem Scrollen das Event des Abschnitts und bleibt
   // Ein Sprung wie beim Fokus-Scroll: `scrollIntoView` setzt den Abschnitt an seinen
   // `scroll-margin`, und die Leiste nennt danach genau dieses Event.
   const target = 2
-  await page.locator(`section[data-draft-position="${target}"]`).evaluate((section) => {
-    section.scrollIntoView({ block: 'start' })
-  })
+  await page
+    .locator(`section[data-draft-position="${target}"]:not([data-draft-day])`)
+    .evaluate((section) => {
+      section.scrollIntoView({ block: 'start' })
+    })
 
   await expect(bar).toContainText(`Event ${target} von ${total}`)
   const box = await bar.boundingBox()
@@ -88,9 +90,11 @@ test('Streichen haelt die Scrollposition, ueberlebt ein Neuladen und ist rueckga
     const path = ((await strike.getAttribute('aria-label')) ?? '').replace(/^Streichen: /, '')
     const position = await strike.evaluate(
       (button) =>
-        button.closest('section[data-draft-position]')?.getAttribute('data-draft-position') ?? '',
+        button
+          .closest('section[data-draft-position]:not([data-draft-day])')
+          ?.getAttribute('data-draft-position') ?? '',
     )
-    const section = page.locator(`section[data-draft-position="${position}"]`)
+    const section = page.locator(`section[data-draft-position="${position}"]:not([data-draft-day])`)
     const struckLine = section.getByRole('button', { name: /^\d+ gestrichen – / })
     const initialStruck = (await struckLine.count()) === 0 ? null : await struckLine.textContent()
 
@@ -204,4 +208,219 @@ test('Tagesstand ueberlebt ein echtes Neuladen', async ({ page }) => {
   } finally {
     await restoreOwnDayState(page, projectId, before)
   }
+})
+
+/** „Tag abschließen" bzw. „Erledigt zurücknehmen", in der Leiste und am Tagesende. */
+const COMPLETE_DAY = /^(Tag abschließen|Erledigt zurücknehmen): /
+
+function completeInBar(page: Page): Locator {
+  return draftBar(page).getByRole('button', { name: COMPLETE_DAY })
+}
+
+async function barHeight(page: Page): Promise<number> {
+  return (await draftBar(page).boundingBox())!.height
+}
+
+interface Landing {
+  edge: number
+  top: number
+  scrollY: number
+  maxScroll: number
+}
+
+/** Unterkante der Leiste, Oberkante des Ziels und die Scrollgrenzen in einem Moment gemessen. */
+async function measureLanding(page: Page, selector: string): Promise<Landing> {
+  return page.evaluate((target) => {
+    const bar = document.querySelector('[data-draft-bar]')!.getBoundingClientRect()
+    return {
+      edge: bar.bottom,
+      top: document.querySelector(target)!.getBoundingClientRect().top,
+      scrollY: window.scrollY,
+      maxScroll: document.documentElement.scrollHeight - window.innerHeight,
+    }
+  }, selector)
+}
+
+/**
+ * Landeplatz: die Oberkante höchstens 1 px über der Unterkante der Leiste; höchstens 1 px darunter,
+ * sonst ist bis ans Seitenende gescrollt.
+ */
+function expectLanded(landing: Landing, label: string): void {
+  expect(landing.top, `${label}: Oberkante nicht über der Leiste`).toBeGreaterThanOrEqual(
+    landing.edge - TOLERANCE,
+  )
+  if (landing.top > landing.edge + TOLERANCE) {
+    expect(landing.scrollY, `${label}: sonst bis ans Seitenende gescrollt`).toBeGreaterThanOrEqual(
+      landing.maxScroll - TOLERANCE,
+    )
+  }
+}
+
+async function expectNoHorizontalScroll(page: Page): Promise<void> {
+  const geometry = await page.evaluate(() => ({
+    scrollX: window.scrollX,
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }))
+  expect(geometry.scrollX, 'waagerecht nicht gescrollt').toBe(0)
+  expect(geometry.scrollWidth, 'Dokumentbreite').toBeLessThanOrEqual(
+    geometry.clientWidth + TOLERANCE,
+  )
+}
+
+test('Tag abschließen über die Leiste: Abschlussbereich, gleiche Leistenhöhe, gemerkt, zurücknehmbar', async ({
+  page,
+}) => {
+  const projectId = await openDraft(page)
+  const before = await readOwnDayState(page, projectId)
+
+  try {
+    const button = completeInBar(page)
+    await expect(button, 'Vorbedingung: der Tag ist offen').toHaveText(/^Tag abschließen: /)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const heightBefore = await barHeight(page)
+
+    // Vor dem Klick registriert: Die Zuklappmenge geht erst NACH der Markierung raus. Ohne dieses
+    // Warten träfe `reload` bei langsamer Antwort den Stand vor dem zweiten Schreibvorgang.
+    const dayKey = (await page
+      .locator('section[data-draft-day]')
+      .first()
+      .getAttribute('data-draft-day'))!
+    const pathEnds = (response: Response, suffix: string) =>
+      response.request().method() === 'PUT' && new URL(response.url()).pathname.endsWith(suffix)
+    const writes = [
+      page.waitForResponse((response) => pathEnds(response, `/album-draft/days/done/${dayKey}`)),
+      ...(before.collapsed.includes(dayKey)
+        ? []
+        : [page.waitForResponse((response) => pathEnds(response, '/album-draft/days/collapsed'))]),
+    ]
+    await button.click()
+    for (const write of writes) {
+      expect((await write).ok(), 'Antwort des Tagesstand-Schreibvorgangs').toBe(true)
+    }
+
+    // Der Demo-Entwurf trägt einen Tag: Danach ist keiner mehr offen.
+    await expect(page.getByRole('heading', { name: 'Stand des Entwurfs' })).toBeFocused()
+    await expect(button, 'Vorbedingung: die Beschriftung hat gewechselt').toHaveText(
+      /^Erledigt zurücknehmen: /,
+    )
+    const landed = await measureLanding(page, '[data-draft-closing]')
+    expect(landed.scrollY, 'Vorbedingung: der Sprung hat gescrollt').toBeGreaterThan(0)
+    expectLanded(landed, 'Abschlussbereich')
+    expect(Math.abs((await barHeight(page)) - heightBefore), 'Höhe der Leiste').toBeLessThanOrEqual(
+      TOLERANCE,
+    )
+    await expectNoHorizontalScroll(page)
+
+    await page.reload()
+    await expect(counterLine(page), 'Entwurf nach dem Neuladen').toBeVisible()
+    const day = page.locator('section[data-draft-day]').first()
+    await expect(day.getByRole('checkbox', { name: /^Tag erledigt: / })).toBeChecked()
+    const toggle = day.getByRole('button').first()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    await completeInBar(page).click()
+    await expect(completeInBar(page)).toHaveText(/^Tag abschließen: /)
+    await expect(day.getByRole('checkbox', { name: /^Tag erledigt: / })).not.toBeChecked()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const scrollAfter = await page.evaluate(() => window.scrollY)
+    expect(
+      Math.abs(scrollAfter - scrollBefore),
+      'Scrollposition beim Zurücknehmen',
+    ).toBeLessThanOrEqual(TOLERANCE)
+  } finally {
+    await restoreOwnDayState(page, projectId, before)
+  }
+})
+
+interface DraftEventJson {
+  position: number
+  started_at: string
+  ended_at: string
+}
+
+/** Verteilt die Events auf zwei Kalendertage: Event 1 | alle übrigen einen Tag später. */
+function splitIntoTwoDays(events: DraftEventJson[]): void {
+  const ordered = [...events].sort((left, right) => left.position - right.position)
+  const firstDay = ordered[0]!.started_at.slice(0, 10)
+  const nextDay = new Date(Date.parse(`${firstDay}T00:00:00Z`) + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+  for (const event of ordered.slice(1)) {
+    event.started_at = `${nextDay}${event.started_at.slice(10)}`
+    event.ended_at = `${nextDay}${event.ended_at.slice(10)}`
+  }
+}
+
+/**
+ * Sprung zwischen zwei Tagen über einen Eingriff in die Antwort: Der Demo-Bestand trägt nur einen
+ * Entwurfstag. Der Tagesstand wird ebenfalls abgefangen - ein erfundener Tag endete sonst mit 422,
+ * und der geteilte Bestand bleibt unberührt.
+ */
+test('Tag abschließen springt zum nächsten offenen Tag, abwärts und nach oben', async ({
+  page,
+}) => {
+  const projectId = await demoProjectId(page, DEMO_PROJECTS.rated)
+  await page.route('**/api/projects/*/album-draft*', async (route) => {
+    const response = await route.fetch()
+    const json = (await response.json()) as { events: DraftEventJson[] }
+    splitIntoTwoDays(json.events)
+    await route.fulfill({ response, json })
+  })
+  await page.route('**/api/projects/*/album-draft/days**', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ json: { collapsed: [], done: [] } })
+    } else {
+      await route.fulfill({ status: 204 })
+    }
+  })
+  await page.goto(`/projects/${projectId}/album`)
+  await expect(counterLine(page)).toBeVisible()
+
+  const boxes = page.getByRole('checkbox', { name: /^Tag erledigt: / })
+  await expect(boxes, 'Vorbedingung: zwei Tage').toHaveCount(2)
+  const days = page.locator('section[data-draft-day]')
+  const keys = [
+    (await days.nth(0).getAttribute('data-draft-day'))!,
+    (await days.nth(1).getAttribute('data-draft-day'))!,
+  ]
+  const headings = [
+    ((await boxes.nth(0).getAttribute('aria-label')) ?? '').replace(/^Tag erledigt: /, ''),
+    ((await boxes.nth(1).getAttribute('aria-label')) ?? '').replace(/^Tag erledigt: /, ''),
+  ]
+  const firstToggle = days.nth(0).getByRole('button').first()
+  const secondToggle = days.nth(1).getByRole('button').first()
+
+  // Abwärts: vom Tagesende des ersten Tages.
+  await days.nth(0).getByRole('button', { name: COMPLETE_DAY }).click()
+
+  await expect(secondToggle).toBeFocused()
+  await expect(draftBar(page)).toContainText('Tag 2 von 2')
+  await expect(completeInBar(page)).toHaveText(`Tag abschließen: ${headings[1]}`)
+  const down = await measureLanding(page, `[data-draft-day="${keys[1]}"]`)
+  expect(down.maxScroll, 'Vorbedingung: das Ziel ist erreichbar').toBeGreaterThanOrEqual(
+    down.scrollY + down.top - down.edge - TOLERANCE,
+  )
+  expect(
+    Math.abs(down.top - down.edge),
+    'Tageskopf von Tag 2 an der Leistenkante',
+  ).toBeLessThanOrEqual(TOLERANCE)
+  await expectNoHorizontalScroll(page)
+
+  // Nach oben: Tag 1 wieder offen (zugeklappt), dann Tag 2 über die Leiste abschließen.
+  // Ein DOM-Klick ohne Scrollen: Der zugeklappte Tag 1 liegt jetzt unter der haftenden Leiste, ein
+  // Klick an seine Stelle träfe sie; und jedes Scrollen verwürfe die gehaltene Position der Leiste.
+  await boxes.nth(0).dispatchEvent('click')
+  await expect(boxes.nth(0)).not.toBeChecked()
+  await completeInBar(page).click()
+
+  await expect(firstToggle).toBeFocused()
+  await expect(firstToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(draftBar(page)).toContainText('Tag 1 von 2')
+  await expect(completeInBar(page)).toHaveText(`Tag abschließen: ${headings[0]}`)
+  const up = await measureLanding(page, `[data-draft-day="${keys[0]}"]`)
+  expect(up.scrollY, 'nach oben gesprungen').toBeLessThan(down.scrollY)
+  expectLanded(up, 'Tag 1')
+  await expectNoHorizontalScroll(page)
 })

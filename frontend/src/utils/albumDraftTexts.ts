@@ -41,3 +41,11 @@ export const EXCHANGED_TITLE = 'Getauscht'
 export const DRAFT_DAYS_NOT_SAVED_TITLE = 'Nicht dauerhaft gemerkt'
 export const DRAFT_DAYS_NOT_SAVED_TEXT =
   'Der Tagesstand wird in dieser Sitzung nicht dauerhaft gemerkt.'
+
+/**
+ * Die Beschriftung von „Tag abschließen" - in der Leiste und am Tagesende wortgleich. Sie nennt die
+ * Handlung und den Tag; beim erledigten Tag trägt das Wort `Erledigt` den Zustand.
+ */
+export function completeDayLabel(heading: string, done: boolean): string {
+  return done ? `Erledigt zurücknehmen: ${heading}` : `Tag abschließen: ${heading}`
+}

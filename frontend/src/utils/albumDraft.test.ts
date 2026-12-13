@@ -20,6 +20,7 @@ import {
   draftOverviewText,
   draftSizeText,
   formatDraftPhotoCount,
+  nextOpenDayKey,
   insertDraftPhoto,
   isTakenWithoutProposal,
   reAddDecision,
@@ -326,6 +327,45 @@ describe('draftDaysDoneText', () => {
     { done: 1, total: 1, expected: '1 / 1 · Tage erledigt' },
   ])('nennt $done von $total als "$expected"', ({ done, total, expected }) => {
     expect(draftDaysDoneText(done, total)).toBe(expected)
+  })
+})
+
+describe('nextOpenDayKey', () => {
+  const DAYS = ['A', 'B', 'C', 'D', 'E']
+
+  it.each([
+    {
+      name: 'vorwärts zum nächsten offenen Tag, nicht zum letzten',
+      done: ['B'],
+      from: 'B',
+      expected: 'C',
+    },
+    {
+      name: 'vorwärts über einen erledigten Tag hinweg',
+      done: ['B', 'C'],
+      from: 'B',
+      expected: 'D',
+    },
+    {
+      name: 'nach oben zum ersten offenen, nicht zum nächstgelegenen',
+      done: ['C', 'D', 'E'],
+      from: 'D',
+      expected: 'A',
+    },
+    {
+      name: 'nach oben über einen erledigten Tag am Anfang hinweg',
+      done: ['A', 'D', 'E'],
+      from: 'E',
+      expected: 'B',
+    },
+    { name: 'alle erledigt: kein Ziel', done: DAYS, from: 'C', expected: null },
+    { name: 'Ausgangstag ist der erste Tag', done: ['A'], from: 'A', expected: 'B' },
+  ])('$name', ({ done, from, expected }) => {
+    expect(nextOpenDayKey(DAYS, new Set(done), from)).toBe(expected)
+  })
+
+  it('nur ein Tag: kein Ziel', () => {
+    expect(nextOpenDayKey(['A'], new Set(['A']), 'A')).toBeNull()
   })
 })
 

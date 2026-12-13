@@ -30,3 +30,34 @@ export function currentSectionPosition(sections: SectionTop[], edge: number): nu
 
 /** Bruchteil-Pixel, um die ein Sprung den Abschnitt neben seinem `scroll-margin` absetzt. */
 const LANDING_SUBPIXEL = 1
+
+/**
+ * Die Unterkante der HAFTENDEN Leiste: ihr `top` aus dem berechneten Stil plus ihre Höhe - gleich,
+ * ob sie im Moment schon haftet. Nur gültig, solange die Höhe der Leiste nicht vom Inhalt abhängt.
+ */
+export function barLanding(computedTop: string, height: number): number {
+  return Number.parseFloat(computedTop) + height
+}
+
+/**
+ * Die Scrollposition, die die Oberkante `elementTop` an `landing` setzt. Aufgerundet: Die Oberkante
+ * landet auf oder höchstens 1 px über der Kante, `currentSectionPosition` erkennt sie also ohne
+ * eigene Toleranz.
+ */
+export function jumpScrollTop(scrollY: number, elementTop: number, landing: number): number {
+  return Math.ceil(scrollY + elementTop - landing)
+}
+
+/** Die Lage, in der eine nach einem Sprung festgehaltene Position gemerkt wurde. */
+export interface HeldPosition {
+  scrollY: number
+  layoutKey: string
+}
+
+/**
+ * Die festgehaltene Position gilt, solange weder gescrollt (mehr als 1 px) noch das Layout
+ * gewechselt wurde; sonst gilt wieder `currentSectionPosition`.
+ */
+export function heldPositionValid(held: HeldPosition, scrollY: number, layoutKey: string): boolean {
+  return Math.abs(scrollY - held.scrollY) <= 1 && held.layoutKey === layoutKey
+}
