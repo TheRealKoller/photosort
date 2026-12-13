@@ -212,6 +212,22 @@ export function draftDaysDoneText(done: number, total: number): string {
   return `${done} / ${total} · Tage erledigt`
 }
 
+/**
+ * Das Ziel nach „Tag abschließen": der erste nicht erledigte Tag NACH `fromKey`, sonst der erste
+ * nicht erledigte von oben, sonst `null` (kein Tag mehr offen - Sprung zum Abschlussbereich).
+ * `dayKeys` in Anzeigereihenfolge; `doneKeys` enthält `fromKey` bereits. Klapp-Zustand und
+ * Personenfilter spielen keine Rolle.
+ */
+export function nextOpenDayKey(
+  dayKeys: string[],
+  doneKeys: ReadonlySet<string>,
+  fromKey: string,
+): string | null {
+  const from = dayKeys.indexOf(fromKey)
+  const open = (key: string) => !doneKeys.has(key)
+  return dayKeys.slice(from + 1).find(open) ?? dayKeys.slice(0, from).find(open) ?? null
+}
+
 /** „1 Bild" / „N Bilder" - die Anzahl der Bilder eines Events im Entwurf. */
 export function formatDraftPhotoCount(count: number): string {
   return `${count} ${count === 1 ? 'Bild' : 'Bilder'}`
