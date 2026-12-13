@@ -101,11 +101,11 @@ Datenbank. Umzug 16 → 18 = Sicherung auf 16, Wiederherstellung auf 18. Kein `p
 - `docker-compose.yml`, `postgres`: `image: postgres:18-alpine`,
   `postgres18_data:/var/lib/postgresql` (das 18er-Image verweigert die Initialisierung bei Mount
   unter `/var/lib/postgresql/data`). `postgres_data` wird nicht mehr deklariert und nicht mehr
-  eingebunden. Zusätzlich bind-mount `./scripts/db-bestand.sql:/opt/photosort/db-bestand.sql:ro`,
-  damit Dockhand-Terminal, Host-Weg und CI dieselbe Abfrage ausführen.
+  eingebunden. Kein Bind-Mount: Ein Bind-Mount aus dem Checkout ist unter SELinux ohne
+  Umetikettierung nicht lesbar, und ob Dockhand relative Pfade auflöst, ist ungeprüft.
 - `backend.command`: `python -m photosort.empty_db_guard && alembic upgrade head && uvicorn …`.
 - Neu `docker-compose.pg16.yml`: `postgres` mit `postgres:16-alpine`, `volumes: !override` auf
-  `postgres_data:/var/lib/postgresql/data` plus derselbe Bind-Mount, Volume `postgres_data`
+  `postgres_data:/var/lib/postgresql/data`, Volume `postgres_data`
   deklariert, kein `ports:`, keine eigenen Zugangsdaten. Rückweg und Quelle des CI-Nachweises.
 - `docker-compose.e2e.yml`/`docker-compose.demo.yml` erben Image und Volume; nur der Kommentar zum
   Volume-Namen in `docker-compose.e2e.yml` wird angepasst.
@@ -123,7 +123,9 @@ mit `__main__`, Werte aus `settings`):
    Verzeichnis (`PermissionError`, sonstiger `OSError`) → Exit 2.
    `thumbnails.collect_cache_entries` ist dafür ungeeignet, weil es bei `OSError` leer liefert.
 
-**Bestandsabfrage** `scripts/db-bestand.sql`, Ausgabe über `psql -At -f`:
+**Bestandsabfrage** `scripts/db-bestand.sql`, Ausgabe über `psql -At -f`. In den Container kommt
+sie per `docker compose cp scripts/db-bestand.sql postgres:/tmp/db-bestand.sql` (Host-Weg und CI)
+bzw. per Dateiupload in Dockhand, an denselben Zielpfad:
 - setzt die Sitzung fest (`TimeZone='UTC'`, `DateStyle`, `IntervalStyle`, `extra_float_digits`,
   `bytea_output`);
 - je Tabelle in Schema `'public'` (Literal), sortiert unter `COLLATE "C"`: Name, Zeilenzahl,
@@ -241,8 +243,8 @@ Repositorys. (5) Das alte Volume bleibt als zweite Vollkopie liegen.
 - Leerstart-Sperre im Code: wirkt auch bei Verlust des Datenbank-Volumes außerhalb des Umzugs; eine
   Sperre über Umgebungsvariable änderte den ersten Deploy (AK 12).
 - Sperre fällt geschlossen aus: nicht entscheidbar → Exit 2 statt 0.
-- Bestandsabfrage als Bind-Mount in den `postgres`-Container, damit Anleitung und CI denselben Weg
-  nutzen.
+- Bestandsabfrage wird per `docker compose cp` bzw. Dockhand-Upload nach
+  `/tmp/db-bestand.sql` im `postgres`-Container kopiert, kein Bind-Mount.
 - Anleitung in eigener Datei `docs/betrieb.md`, weil `docs/setup.md` lokales Entwickeln beschreibt.
 - Keine Pflicht zur Verschlüsselung der Sicherungsdatei; Regel „aufbewahren wie die Fotos".
 - CI führt die markierten Anleitungsblöcke aus, statt sie zu kopieren.
@@ -252,7 +254,7 @@ Repositorys. (5) Das alte Volume bleibt als zweite Vollkopie liegen.
 ## Offene Fragen
 
 - Dockhand am echten System ungeprüft: Hochladen in einen Container, Bearbeiten eines Git-Stacks
-  vor Ort, ob relative Bind-Mounts im Stack auflösen (sonst Host-Weg), und ob „Stack samt Volumes
+  vor Ort, und ob „Stack samt Volumes
   löschen" nach Projekt-Label löscht und damit das alte Volume mitnimmt. Klärt Daniels Lauf; die
   Anleitung führt für jeden Schritt den Host-Weg mit.
 - Läuft automatisches Ausrollen für den Stack, löst schon der Merge den Wechsel aus; die Sperre hält

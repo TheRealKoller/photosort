@@ -37,8 +37,9 @@ Prüfdatenbank derselben Instanz, und die Bestandsabfrage `scripts/db-bestand.sq
 dieselbe Ausgabe wie am Original. Die Abfrage setzt die Sitzung fest (Zeitzone, Datums- und
 Zahlformate), gibt je Tabelle Zeilenzahl und eine Prüfsumme über alle Zeilen aus (Sortierung unter
 `COLLATE "C"`, damit eine andere Standardsortierung der neuen Version keinen Unterschied
-vortäuscht), je Sequenz den Stand sowie die Fotozahl je Projekt. Sie wird per Bind-Mount in den
-`postgres`-Container eingebunden, damit Anleitung und Nachweis dieselbe Datei ausführen. **Bei
+vortäuscht), je Sequenz den Stand sowie die Fotozahl je Projekt. Sie wird für jeden Lauf in den
+`postgres`-Container kopiert (`docker compose cp` bzw. Dateiupload), nicht per Bind-Mount
+eingebunden, damit Anleitung und Nachweis dieselbe Datei auf demselben Weg ausführen. **Bei
 Verletzung:** Eine unbrauchbare Sicherung fiele erst auf, nachdem der Bestand gelöscht ist.
 
 ### 2. Jede Hauptversion bekommt ein eigenes Volume; das alte bleibt unberührt
