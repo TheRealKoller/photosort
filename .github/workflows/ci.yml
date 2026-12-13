@@ -565,8 +565,10 @@ jobs:
           rm -f .env
           basis="-f docker-compose.yml -f docker-compose.ci-cache.yml $CACHE_SCHREIBEN"
           rueckweg="$basis -f docker-compose.pg16.yml"
-          # "down -v" ueber BEIDE Dateien: nur so sind postgres_data UND postgres18_data deklariert.
-          trap 'docker compose $rueckweg down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+          # "down -v" einmal je Fassung: Compose entfernt nur Volumes, die ein Dienst der jeweiligen
+          # Konfiguration einbindet - mit dem Rueckweg-Overlay bliebe postgres18_data sonst liegen.
+          trap 'docker compose $rueckweg down -v --remove-orphans >/dev/null 2>&1 || true
+                docker compose $basis down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
           ablage=$(mktemp -d)
 
           export POSTGRES_PASSWORD="ci-pg-password-$RANDOM"
@@ -670,7 +672,7 @@ jobs:
           echo "--- Leerstart-Sperre greift (AK 10a) ---"
           gesperrt=0
           for i in $(seq 1 60); do
-            if docker compose $basis logs backend 2>/dev/null | grep -q "Leerstart-Sperre:"; then gesperrt=1; break; fi
+            if docker compose $basis logs backend 2>/dev/null | grep -q "Leerstart-Sperre: Die Datenbank hat kein Schema"; then gesperrt=1; break; fi
             sleep 2
           done
           test "$gesperrt" = "1"
