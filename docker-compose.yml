@@ -1,13 +1,15 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # Hauptversion 18. Das 18er-Image legt seine Dateien versionsbezogen unter /var/lib/postgresql
+    # an und verweigert die Initialisierung bei einem Mount unter .../data - daher das neue Volume.
+    image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-photosort}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-photosort}
       POSTGRES_DB: ${POSTGRES_DB:-photosort}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres18_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-photosort}"]
       interval: 5s
@@ -59,7 +61,9 @@ services:
       # sichtbaren 503, nie in einem stillen Rueckfall.
       EYE_ENABLED: ${EYE_ENABLED:-false}
       EYE_SERVICE_URL: ${EYE_SERVICE_URL:-http://eye:8090}
-    command: ["sh", "-c", "alembic upgrade head && uvicorn photosort.main:app --host 0.0.0.0 --port 8000"]
+    # Leerstart-Sperre vor der Migration: fehlt das Schema, waehrend der Bildcache
+    # Kopien dieser Instanz haelt, startet das Backend nicht - statt still leer neu anzufangen.
+    command: ["sh", "-c", "python -m photosort.empty_db_guard && alembic upgrade head && uvicorn photosort.main:app --host 0.0.0.0 --port 8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 5s
@@ -173,7 +177,9 @@ services:
       - "${FRONTEND_PORT:-8080}:80"
 
 volumes:
-  postgres_data:
+  # Das alte Volume "postgres_data" (Hauptversion 16) wird hier bewusst nicht mehr deklariert:
+  # weder Ausrollen noch "down -v" dieser Datei entfernen es. Rueckweg: docker-compose.pg16.yml.
+  postgres18_data:
   photo_cache:
   place_dataset:
   # Nur die Gewichte (ro gelesen) und das Home des Sidecars (Install-ID der Lizenz, rw).

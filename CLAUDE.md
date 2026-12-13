@@ -120,3 +120,4 @@ Workflow/das Rollenmodell selbst ändert, nicht bei jedem Feature.
 | Warum wurde X so entschieden? | `specs/decisions/` |
 | Wie ist das System aufgebaut? | [`docs/architecture.md`](./docs/architecture.md) |
 | Wie wird lokal entwickelt/getestet? | [`docs/setup.md`](./docs/setup.md) |
+| Wie wird die Instanz betrieben, gesichert, umgezogen? | [`docs/betrieb.md`](./docs/betrieb.md) |

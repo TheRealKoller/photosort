@@ -1700,7 +1700,16 @@ Verarbeitungs-Cache (Thumbnails).
     `PUT /{id}/cases/{case_id}/verdict` (nur an `SUCCESS`, sonst `409`) und `GET /{id}/export` (fester
     Schlüsselsatz, je Fall die Fotoposition statt der Foto-Id, keine Bilddaten, Dateinamen, Orte
     oder Namen). Das Projekt bindet ausschließlich der Pfad.
-- **Postgres**: Metadaten (Projekte, Fotos, Bewertungen, Nutzer), keine Bilddaten.
+- **Postgres** (Hauptversion 18, Volume `postgres18_data`): Metadaten (Projekte, Fotos,
+  Bewertungen, Nutzer), keine Bilddaten. Sicherung, Wiederherstellung und der Umzug von 16 auf 18
+  laufen über `pg_dump`/`pg_restore` nach [`betrieb.md`](./betrieb.md) (Spec
+  [`0684`](../specs/features/0684-postgres-18-sicherung-und-umzug.md), ADR
+  [`0158`](../specs/decisions/0158-postgres-18-umzug-per-sicherung-und-leerstart-sperre.md)); das
+  alte Volume `postgres_data` bleibt als Rückweg (`docker-compose.pg16.yml`). **Startinvariante
+  Leerstart-Sperre:** Vor `alembic upgrade head` prüft `photosort.empty_db_guard`, ob die
+  Datenbank ein Schema hat; fehlt es, während `photo_cache` gemusterte Bildkopien enthält, startet
+  das Backend nicht (Exit 1), statt still Schema und Konten neu anzulegen. Nicht entscheidbar
+  (Datenbank nicht erreichbar, Cache nicht lesbar) fällt geschlossen aus (Exit 2).
 - **Redis**: Job-Queue für den Worker.
 - **Lokaler Cache**: Docker-Volume für Thumbnails/Zwischenergebnisse, kein Ersatz für OpenCloud als
   Quelle der Wahrheit. **Implementiert (Spec
