@@ -1,6 +1,6 @@
-# Rueckweg-Overlay auf PostgreSQL 16 (specs/features/0684-postgres-18-sicherung-und-umzug.md,
-# ADR 0158). Startet die Datenbank wieder auf dem alten Volume "postgres_data", das der Umzug auf
-# 18 nie beschreibt - und ist zugleich die Quelle des CI-Nachweises fuer den Umzug.
+# Rueckweg-Overlay auf PostgreSQL 16. Startet die Datenbank wieder auf dem alten Volume
+# "postgres_data", das der Umzug auf 18 nie beschreibt - und ist zugleich die Quelle des
+# CI-Nachweises fuer den Umzug.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.pg16.yml up -d
 #

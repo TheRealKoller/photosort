@@ -1,8 +1,8 @@
 """Leerstart-Sperre: verhindert, dass das Backend eine verlorene Datenbank still neu anlegt.
 
-Laeuft vor `alembic upgrade head` (specs/features/0684-postgres-18-sicherung-und-umzug.md,
-ADR 0158). Fehlt das Schema, waehrend der Bildcache Kopien dieser Instanz haelt, ist die Datenbank
-verloren oder noch nicht wiederhergestellt - dann legt der Start weder Schema noch Konten an.
+Laeuft vor `alembic upgrade head`. Fehlt das Schema, waehrend der Bildcache Kopien dieser Instanz
+haelt, ist die Datenbank verloren oder noch nicht wiederhergestellt - dann legt der Start weder
+Schema noch Konten an.
 
 Exit-Codes: 0 = Start frei, 1 = gesperrt, 2 = nicht entscheidbar (faellt geschlossen aus).
 Meldungen tragen nur den Fehlertyp, nie `DATABASE_URL` oder Pfade.

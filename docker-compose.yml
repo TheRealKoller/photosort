@@ -1,8 +1,7 @@
 services:
   postgres:
-    # Hauptversion 18 (specs/features/0684-postgres-18-sicherung-und-umzug.md, ADR 0158). Das
-    # 18er-Image legt seine Dateien versionsbezogen unter /var/lib/postgresql an und verweigert
-    # die Initialisierung bei einem Mount unter .../data - daher das neue Volume.
+    # Hauptversion 18. Das 18er-Image legt seine Dateien versionsbezogen unter /var/lib/postgresql
+    # an und verweigert die Initialisierung bei einem Mount unter .../data - daher das neue Volume.
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
@@ -62,7 +61,7 @@ services:
       # sichtbaren 503, nie in einem stillen Rueckfall.
       EYE_ENABLED: ${EYE_ENABLED:-false}
       EYE_SERVICE_URL: ${EYE_SERVICE_URL:-http://eye:8090}
-    # Leerstart-Sperre vor der Migration (spec 0684): fehlt das Schema, waehrend der Bildcache
+    # Leerstart-Sperre vor der Migration: fehlt das Schema, waehrend der Bildcache
     # Kopien dieser Instanz haelt, startet das Backend nicht - statt still leer neu anzufangen.
     command: ["sh", "-c", "python -m photosort.empty_db_guard && alembic upgrade head && uvicorn photosort.main:app --host 0.0.0.0 --port 8000"]
     healthcheck:

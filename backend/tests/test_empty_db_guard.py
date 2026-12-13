@@ -1,4 +1,4 @@
-"""Leerstart-Sperre (specs/features/0684-postgres-18-sicherung-und-umzug.md, Faelle G1-G8)."""
+"""Leerstart-Sperre (Faelle G1-G8)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
--- Bestandsabfrage (specs/features/0684-postgres-18-sicherung-und-umzug.md).
+-- Bestandsabfrage.
 -- Liefert eine vergleichbare Ausgabe des Datenbankbestands: vor und nach einer Sicherung,
 -- Wiederherstellung oder dem Umzug auf eine neue Hauptversion muss sie Zeichen fuer Zeichen
 -- gleich sein. Vorher in den postgres-Container kopieren (Host-Weg; in Dockhand per Dateiupload
