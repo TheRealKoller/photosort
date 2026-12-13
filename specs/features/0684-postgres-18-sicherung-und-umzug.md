@@ -1,6 +1,6 @@
 # 0684 - Datenbank sichern, wiederherstellen und auf PostgreSQL 18 umziehen
 
-**Status:** Accepted
+**Status:** Implemented ([PR #687](https://github.com/TheRealKoller/photosort/pull/687))
 **Erstellt:** 2026-12-13
 **Bezug:** [Issue #684](https://github.com/TheRealKoller/photosort/issues/684), ADR
 [`0158`](../decisions/0158-postgres-18-umzug-per-sicherung-und-leerstart-sperre.md)
