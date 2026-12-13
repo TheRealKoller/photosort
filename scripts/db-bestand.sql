@@ -1,8 +1,10 @@
 -- Bestandsabfrage (specs/features/0684-postgres-18-sicherung-und-umzug.md).
 -- Liefert eine vergleichbare Ausgabe des Datenbankbestands: vor und nach einer Sicherung,
 -- Wiederherstellung oder dem Umzug auf eine neue Hauptversion muss sie Zeichen fuer Zeichen
--- gleich sein. Aufruf im postgres-Container (Unix-Socket, keine Zugangsdaten im Befehl):
---   psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /opt/photosort/db-bestand.sql
+-- gleich sein. Vorher in den postgres-Container kopieren (Host-Weg; in Dockhand per Dateiupload
+-- an denselben Pfad), dann dort ausfuehren (Unix-Socket, keine Zugangsdaten im Befehl):
+--   docker compose cp scripts/db-bestand.sql postgres:/tmp/db-bestand.sql
+--   psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql
 -- Die Ausgabe der echten Instanz traegt Projektnamen: nicht in Issues oder Pull Requests kopieren.
 
 -- Feste Sitzung: die Textdarstellung von Zeitstempeln, Intervallen, Gleitkommazahlen und

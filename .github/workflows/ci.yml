@@ -391,6 +391,34 @@ jobs:
           echo "backend command: $backend_command"
           echo "$backend_command" | grep -q "alembic upgrade head"
           echo "$backend_command" | grep -q "uvicorn"
+      - name: Static check - Postgres 18 und Leerstart-Sperre (spec 0684)
+        run: |
+          set -euo pipefail
+          rm -f .env
+          base=$(docker compose config --format json)
+          e2e=$(docker compose -f docker-compose.yml -f docker-compose.e2e.yml config --format json)
+          demo=$(docker compose -f docker-compose.yml -f docker-compose.demo.yml config --format json)
+          rueckweg=$(docker compose -f docker-compose.yml -f docker-compose.pg16.yml config --format json)
+
+          echo "--- Basis, e2e und Demo rendern dasselbe postgres-Image, beginnend mit postgres:18 ---"
+          image=$(echo "$base" | jq -r '.services.postgres.image')
+          echo "postgres image: $image"
+          case "$image" in postgres:18*) ;; *) echo "postgres-Image ist nicht postgres:18" >&2; exit 1 ;; esac
+          test "$(echo "$e2e" | jq -r '.services.postgres.image')" = "$image"
+          test "$(echo "$demo" | jq -r '.services.postgres.image')" = "$image"
+
+          echo "--- backend startet erst nach der Leerstart-Sperre ---"
+          echo "$base" | jq -r '.services.backend.command | join(" ")' \
+            | grep -q "python -m photosort.empty_db_guard && alembic upgrade head"
+
+          echo "--- Rueckweg-Overlay: genau ein Volume fuer postgres, 16er-Image ---"
+          test "$(echo "$rueckweg" | jq '.services.postgres.volumes | map(select(.type == "volume")) | length')" = "1"
+          test "$(echo "$rueckweg" | jq -r '.services.postgres.volumes[] | select(.type == "volume") | .source')" = "postgres_data"
+          case "$(echo "$rueckweg" | jq -r '.services.postgres.image')" in postgres:16*) ;; *) exit 1 ;; esac
+
+          echo "--- postgres veroeffentlicht keinen Port (Basis und Rueckweg) ---"
+          test "$(echo "$base" | jq '.services.postgres.ports')" = "null"
+          test "$(echo "$rueckweg" | jq '.services.postgres.ports')" = "null"
       - name: Static check - LANDMARK_PROVIDER/LANDMARK_MODEL/MISTRAL_API_KEY passthrough (spec 0057, 0304)
         run: |
           set -euo pipefail
@@ -499,6 +527,11 @@ jobs:
           test "$row_count" = "1"
           test "$(printf '%s' "$actual_rows" | tr -d '[:space:]')" = "$expected_head"
 
+          echo "--- fresh stack runs on PostgreSQL 18 (spec 0684, AK 12) ---"
+          server_version=$(docker compose exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d postgres -c "SHOW server_version_num"')
+          echo "server_version_num: $server_version"
+          test "${server_version:0:2}" = "18"
+
           echo "--- RestartCount is 0 for both containers ---"
           backend_restarts=$(docker inspect --format '{{.RestartCount}}' "$backend_cid")
           worker_restarts=$(docker inspect --format '{{.RestartCount}}' "$(docker compose ps -q worker)")
@@ -523,6 +556,182 @@ jobs:
           test "$login_result" = "200 True"
           # Kein explizites "docker compose down" hier nötig - der "trap ... EXIT" oben
           # räumt den Stack inkl. Volume bereits auf.
+      - name: Sicherung, Wiederherstellung und Umzug 16 -> 18 (spec 0684)
+        run: |
+          set -euo pipefail
+          # Isoliert vom vorherigen Schritt, siehe Kommentar oben zum IPv4-Check. Nur der
+          # Demo-Bestand, keine Repository-Secrets, kein "set -x", kein Artefakt-Upload: die
+          # Sicherung und die Bestandsausgabe verlassen den Runner nie.
+          rm -f .env
+          basis="-f docker-compose.yml -f docker-compose.ci-cache.yml $CACHE_SCHREIBEN"
+          rueckweg="$basis -f docker-compose.pg16.yml"
+          # "down -v" ueber BEIDE Dateien: nur so sind postgres_data UND postgres18_data deklariert.
+          trap 'docker compose $rueckweg down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+          ablage=$(mktemp -d)
+
+          export POSTGRES_PASSWORD="ci-pg-password-$RANDOM"
+          export AUTH_SEED_USER1_USERNAME=ci-user1
+          export AUTH_SEED_USER1_PASSWORD="ci-password-alt-$RANDOM"
+          export AUTH_SEED_USER2_USERNAME=ci-user2
+          export AUTH_SEED_USER2_PASSWORD="ci-password-2-$RANDOM"
+          export SECRET_KEY="ci-only-secret-key-not-for-production-0684-$RANDOM"
+          altes_kennwort="$AUTH_SEED_USER1_PASSWORD"
+
+          # Markierter Anleitungsblock aus docs/betrieb.md - CI fuehrt die Anleitung aus, statt
+          # sie zu kopieren. Fehlt der Block, ist der Schritt rot.
+          block() {
+            local inhalt
+            inhalt=$(awk -v m="<!-- ci:$1 -->" '
+              $0 == m { f = 1; next }
+              f == 1 && /^```/ { f = 2; next }
+              f == 2 && /^```/ { exit }
+              f == 2 { print }
+            ' docs/betrieb.md)
+            if [ -z "$inhalt" ]; then
+              echo "Anleitungsblock ci:$1 fehlt in docs/betrieb.md" >&2
+              return 1
+            fi
+            printf '%s\n' "$inhalt"
+          }
+          # Fuehrt einen Anleitungsblock so aus, wie ihn das Dockhand-Terminal ausfuehrt.
+          im_postgres() { local b; b=$(block "$2"); docker compose $1 exec -T postgres sh -ec "$b"; }
+          # Host-Bloecke rufen schlicht "docker compose" auf; die Dateien kommen ueber COMPOSE_FILE.
+          auf_host() {
+            local b dateien
+            b=$(block "$2")
+            dateien=$(echo $1 | sed 's/-f //g; s/ /:/g')
+            COMPOSE_FILE="$dateien" sh -ec "$b"
+          }
+          bestand() {
+            auf_host "$1" abfrage-kopieren
+            docker compose $1 exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql'
+          }
+          psql_wert() { docker compose $1 exec -T postgres sh -c "psql -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c \"$2\""; }
+          hauptversion() { psql_wert "$1" "SHOW server_version_num" | cut -c1-2; }
+          warte_gesund() {
+            local dienst=$2 cid status
+            for i in $(seq 1 60); do
+              cid=$(docker compose $1 ps -q "$dienst")
+              status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null || true)
+              if [ "$status" = "healthy" ]; then return 0; fi
+              sleep 2
+            done
+            echo "$dienst wurde nicht gesund" >&2
+            docker compose $1 logs "$dienst" | tail -50 >&2
+            return 1
+          }
+          anmelden() {
+            docker compose $basis exec -T -e LOGIN_USERNAME="$AUTH_SEED_USER1_USERNAME" -e LOGIN_PASSWORD="$1" \
+              backend python -c '
+          import json, os, urllib.error, urllib.request
+          body = json.dumps({"username": os.environ["LOGIN_USERNAME"], "password": os.environ["LOGIN_PASSWORD"]}).encode()
+          request = urllib.request.Request("http://localhost:8000/auth/login", data=body, headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(request, timeout=5) as response:
+                  print(response.status)
+          except urllib.error.HTTPError as error:
+              print(error.code)
+          '
+          }
+          public_tabellen() { psql_wert "$basis" "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"; }
+
+          echo "=== Phase 1: Bestand auf PostgreSQL 16 (Rueckweg-Overlay) ==="
+          docker compose $rueckweg up -d backend
+          warte_gesund "$rueckweg" backend
+          test "$(hauptversion "$rueckweg")" = "16"
+          docker compose $rueckweg exec -T -e PHOTOSORT_DEMO_STATE_CONFIRM=yes-wipe-and-seed-demo-data \
+            backend python -m photosort.demo_state >/dev/null
+          bestand "$rueckweg" > "$ablage/vorher.txt"
+          echo "--- Untergrenze: Demo-Bestand ist gefuellt ---"
+          for t in projects photos users ratings events persons final_selection_decisions; do
+            n=$(grep "^tabelle|$t|" "$ablage/vorher.txt" | cut -d'|' -f3)
+            echo "$t: ${n:-fehlt}"
+            test "${n:-0}" -gt 0
+          done
+
+          echo "--- Anleitungsbloecke sichern und pruefen (AK 1) ---"
+          im_postgres "$rueckweg" sichern
+          auf_host "$rueckweg" abfrage-kopieren
+          im_postgres "$rueckweg" pruefen
+          if docker compose $rueckweg exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d postgres -l' | grep -q photosort_pruefung; then
+            echo "Pruefdatenbank wurde nicht entfernt" >&2
+            exit 1
+          fi
+          datei=$(docker compose $rueckweg exec -T postgres sh -c 'ls /tmp/photosort-*.dump')
+          docker compose $rueckweg cp "postgres:$datei" "$ablage/sicherung.dump"
+          docker compose $rueckweg cp postgres:/tmp/bestand-original.txt "$ablage/bestand-original.txt"
+          cmp "$ablage/vorher.txt" "$ablage/bestand-original.txt"
+          im_postgres "$rueckweg" aufraeumen
+          docker compose $rueckweg down
+
+          echo "=== Phase 2: neue Fassung auf PostgreSQL 18, anderes Seed-Kennwort ==="
+          export AUTH_SEED_USER1_PASSWORD="ci-password-neu-$RANDOM"
+          docker compose $basis up -d backend
+          echo "--- Leerstart-Sperre greift (AK 10a) ---"
+          gesperrt=0
+          for i in $(seq 1 60); do
+            if docker compose $basis logs backend 2>/dev/null | grep -q "Leerstart-Sperre:"; then gesperrt=1; break; fi
+            sleep 2
+          done
+          test "$gesperrt" = "1"
+          docker compose $basis stop backend
+          test "$(hauptversion "$basis")" = "18"
+          test "$(public_tabellen)" = "0"
+
+          echo "--- abgebrochene Wiederherstellung hinterlaesst keine Tabellen (AK 10c) ---"
+          groesse=$(stat -c %s "$ablage/sicherung.dump")
+          # Nur das Ende abschneiden: das Inhaltsverzeichnis bleibt lesbar (pg_restore -l), die
+          # letzten Datenbloecke fehlen - so bricht das Einspielen mitten in den Daten ab.
+          head -c $((groesse - 2048)) "$ablage/sicherung.dump" > "$ablage/gekuerzt.dump"
+          docker compose $basis cp "$ablage/gekuerzt.dump" "postgres:$datei"
+          docker compose $basis exec -T postgres pg_restore -l "$datei" >/dev/null
+          if im_postgres "$basis" wiederherstellen >/dev/null 2>&1; then
+            echo "gekuerzte Sicherung wurde ohne Fehler eingespielt" >&2
+            exit 1
+          fi
+          test "$(public_tabellen)" = "0"
+
+          echo "--- Wiederherstellung per Anleitung (AK 2, 3, 4) ---"
+          docker compose $basis cp "$ablage/sicherung.dump" "postgres:$datei"
+          docker compose $basis cp "$ablage/bestand-original.txt" postgres:/tmp/bestand-original.txt
+          im_postgres "$basis" wiederherstellen
+          auf_host "$basis" abfrage-kopieren
+          im_postgres "$basis" vergleichen
+          test "$(hauptversion "$basis")" = "18"
+          docker compose $basis start backend
+          warte_gesund "$basis" backend
+          test "$(anmelden "$altes_kennwort")" = "200"
+          test "$(anmelden "$AUTH_SEED_USER1_PASSWORD")" != "200"
+
+          echo "--- zweite Wiederherstellung ueber den uebernommenen Bestand (AK 2 bestehend) ---"
+          docker compose $basis stop backend
+          im_postgres "$basis" wiederherstellen
+          auf_host "$basis" abfrage-kopieren
+          im_postgres "$basis" vergleichen
+
+          echo "--- Neustart ohne -v behaelt den Bestand ---"
+          docker compose $basis down
+          docker compose $basis up -d postgres
+          warte_gesund "$basis" postgres
+          bestand "$basis" | cmp - "$ablage/vorher.txt"
+
+          echo "--- Empfindlichkeit: eine geaenderte Zeile faellt auf ---"
+          psql_wert "$basis" "UPDATE projects SET name = name || ' geaendert' WHERE id = (SELECT min(id) FROM projects)" >/dev/null
+          if bestand "$basis" | cmp -s - "$ablage/vorher.txt"; then
+            echo "Bestandsabfrage erkennt eine geaenderte Zeile nicht" >&2
+            exit 1
+          fi
+
+          echo "=== Phase 3: alter Bestand bleibt, Rueckweg liefert ihn unveraendert (AK 9) ==="
+          projekt=$(docker compose $basis config --format json | jq -r '.name')
+          docker compose $basis down -v
+          docker volume inspect "${projekt}_postgres_data" >/dev/null
+          docker compose $rueckweg up -d postgres
+          warte_gesund "$rueckweg" postgres
+          test "$(hauptversion "$rueckweg")" = "16"
+          bestand "$rueckweg" | cmp - "$ablage/vorher.txt"
+          rm -rf "$ablage"
+          echo "Vergleich leer"
       - name: Functional check - SPA fallback in frontend nginx (spec 0016)
         run: |
           set -euo pipefail
