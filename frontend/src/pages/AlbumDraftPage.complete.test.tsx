@@ -170,7 +170,9 @@ function tailButton(dayKey: string): HTMLElement {
 }
 
 function toggle(heading: string): HTMLElement {
-  return screen.getByRole('button', { name: new RegExp(`^${heading.replace(/\./g, '\\.')}`) })
+  // Name-Matcher statt RegExp aus der Überschrift: Eingabetext mit Regex-Metazeichen bliebe sonst
+  // entweder falsch maskiert oder träfe etwas anderes als gemeint.
+  return screen.getByRole('button', { name: (name) => name.startsWith(heading) })
 }
 
 function checkbox(heading: string): HTMLElement {

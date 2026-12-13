@@ -67,7 +67,8 @@ function checkbox(day: string) {
 }
 
 function collapseButton(heading: string) {
-  return screen.getByRole('button', { name: new RegExp(`^${heading.replace('.', '\\.')}`) })
+  // Name-Matcher statt RegExp aus der Überschrift: siehe `toggle` in AlbumDraftPage.complete.
+  return screen.getByRole('button', { name: (name) => name.startsWith(heading) })
 }
 
 async function page(state: { collapsed: string[]; done: string[] }) {

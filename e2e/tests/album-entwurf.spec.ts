@@ -12,7 +12,7 @@
  * (`lib/draft.ts`) - auch dann, wenn genau die Oberflaeche der Grund des Fehlschlags ist.
  */
 
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Response } from '@playwright/test'
 
 import { readOwnDayState, restoreOwnDayState } from '../lib/albumDraftDays.ts'
 import { DEMO_PROJECTS, demoProjectId } from '../lib/demo.ts'
@@ -280,7 +280,24 @@ test('Tag abschließen über die Leiste: Abschlussbereich, gleiche Leistenhöhe,
     await page.evaluate(() => window.scrollTo(0, 0))
     const heightBefore = await barHeight(page)
 
+    // Vor dem Klick registriert: Die Zuklappmenge geht erst NACH der Markierung raus. Ohne dieses
+    // Warten träfe `reload` bei langsamer Antwort den Stand vor dem zweiten Schreibvorgang.
+    const dayKey = (await page
+      .locator('section[data-draft-day]')
+      .first()
+      .getAttribute('data-draft-day'))!
+    const pathEnds = (response: Response, suffix: string) =>
+      response.request().method() === 'PUT' && new URL(response.url()).pathname.endsWith(suffix)
+    const writes = [
+      page.waitForResponse((response) => pathEnds(response, `/album-draft/days/done/${dayKey}`)),
+      ...(before.collapsed.includes(dayKey)
+        ? []
+        : [page.waitForResponse((response) => pathEnds(response, '/album-draft/days/collapsed'))]),
+    ]
     await button.click()
+    for (const write of writes) {
+      expect((await write).ok(), 'Antwort des Tagesstand-Schreibvorgangs').toBe(true)
+    }
 
     // Der Demo-Entwurf trägt einen Tag: Danach ist keiner mehr offen.
     await expect(page.getByRole('heading', { name: 'Stand des Entwurfs' })).toBeFocused()
