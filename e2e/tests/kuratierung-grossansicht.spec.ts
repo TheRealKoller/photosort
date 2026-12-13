@@ -379,7 +379,7 @@ test.describe('Kuratierung: die Großansicht', () => {
     const url = page.url()
 
     const wege: [string, () => Promise<void>][] = [
-      ['Schließen', () => page.getByRole('button', { name: 'Schließen' }).click()],
+      ['Schließen', () => page.getByRole('button', { name: 'Schließen', exact: true }).click()],
       ['Escape', () => page.keyboard.press('Escape')],
       [
         'Klick neben das Bild',

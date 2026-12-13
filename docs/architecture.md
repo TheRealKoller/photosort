@@ -843,8 +843,14 @@ Verarbeitungs-Cache (Thumbnails).
       Hinzufügen-Feld; mit `photo_id` gilt Auflage S3 unverändert.
     - **Oberfläche** `pages/AlbumDraftPage.tsx`: Kopf „{T} Tage · {E} Events", zuklappbarer
       Erklärtext (`DraftExplainer`, Zustand je Nutzer in `localStorage`), mitlaufende Kopfleiste
-      mit „Tag d von T · Event p von E", Eventname, Zählern und „Zur Endauswahl"
-      (`hooks/useDraftPosition`), je Event `DraftEventSection` mit Hinzufügen-Feld als letzter
+      in festen einzeiligen Zeilen „Tag d von T" + „Zur Endauswahl" / „Event p von E · Name" /
+      „Tag abschließen: {Tag}" (Spec 0688, `AlbumDraftCompleteDay`, auch am Ende jedes
+      aufgeklappten Tages) und Zählern (`hooks/useDraftPosition`). „Tag abschließen" setzt über
+      die zwei getrennten Tagesstand-Wege Haken und Zuklappen und springt mit `jumpTo` ohne
+      Animation zum nächsten offenen Tag unterhalb, sonst zum ersten von oben, sonst zum
+      Abschlussbereich; Landeplatz ist die Unterkante der haftenden Leiste, die angesprungene
+      Position gilt, bis gescrollt wird oder das Layout wechselt. Je Event `DraftEventSection` mit
+      Hinzufügen-Feld als letzter
       Rasterzelle (vor dem Wort ein `aria-hidden`-„+", Spec 0578) und Gestrichen-Zeile, das
       Alternativen-Band `DraftAlternativesBand` als volle Rasterzeile am gewählten Foto (die
       Aufnahmeserie, an Ort und Stelle aufklappbar zu allen Fotos des Events, je Alternative

@@ -49,7 +49,7 @@ const TAP_TARGET_SIZE = 44
  * einer eigenen Zusicherung: ohne sie bestuende der Spec auch dann, wenn er - etwa nach einer
  * Umbenennung eines aria-Labels - gar kein Element mehr faende.
  */
-const EXPECTED_CONTROL_COUNT = 54
+const EXPECTED_CONTROL_COUNT = 56
 
 async function assertTappable(
   control: Locator,
@@ -221,6 +221,19 @@ test('Bedienelemente des heissen Pfads sind auf 44 x 44 px treffbar', async ({ p
     'Zur Endauswahl (Kopfleiste)',
   )
   checked.push('Zur Endauswahl der Kopfleiste')
+  // Spec 0688: „Tag abschließen" in der Leiste (Zeile 3, 28 px unter „Zur Endauswahl") und am Ende
+  // eines aufgeklappten Tages - sichtbar 32 px, treffbar 44 px über `tap-target`.
+  const completeDay = /^(Tag abschließen|Erledigt zurücknehmen): /
+  await assertTappable(
+    page.locator('[data-draft-bar]').getByRole('button', { name: completeDay }),
+    'Tag abschließen (Kopfleiste)',
+  )
+  checked.push('Tag abschließen der Kopfleiste')
+  await assertTappable(
+    page.locator('section[data-draft-day]').getByRole('button', { name: completeDay }).first(),
+    'Tag abschließen (Tagesende)',
+  )
+  checked.push('Tag abschließen am Tagesende')
 
   const alternatives = page.getByRole('button', { name: /^Alternativen: / }).first()
   await assertTappable(alternatives, 'Alternativen (Entwurfskachel)')
