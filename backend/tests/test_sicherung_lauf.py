@@ -242,14 +242,23 @@ def test_busy_lock_skips_without_calls_or_state_change(wurzel: Path) -> None:
     fd = os.open(wurzel / ".lauf.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert lauf.lauf_aktiv(wurzel)
+        with lauf.lesesperre(wurzel) as kein_lauf:
+            assert not kein_lauf
         assert lauf.lauf(wurzel, db, _uhr, log=lambda _: None) is None
         lauf.abgebrochene_markieren(wurzel, JETZT)
     finally:
         os.close(fd)
     assert db.aufrufe == []
     assert not (wurzel / "zustand.json").exists()
-    assert not lauf.lauf_aktiv(wurzel)
+
+
+def test_no_run_starts_while_the_read_lock_is_held(wurzel: Path) -> None:
+    db = FakeDatenbank()
+    with lauf.lesesperre(wurzel) as kein_lauf:
+        assert kein_lauf
+        assert lauf.lauf(wurzel, db, _uhr, log=lambda _: None) is None
+    assert db.aufrufe == []
+    assert lauf.lauf(wurzel, db, _uhr, log=lambda _: None) is not None
 
 
 def test_running_state_at_start_becomes_interrupted(wurzel: Path) -> None:

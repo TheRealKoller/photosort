@@ -114,13 +114,14 @@ def _dienst(
 
 def _status(wurzel: Path, konf: Konfiguration, jetzt: datetime) -> int:
     pfad = wurzel / lauf.ZUSTAND
-    try:
-        stand = zustand.laden(pfad)
-        unlesbar = False
-    except zustand.ZustandUnlesbar:
-        stand, unlesbar = Zustand(), True
-    if not lauf.lauf_aktiv(wurzel):
-        stand = zustand.abgebrochen(stand, jetzt)
+    with lauf.lesesperre(wurzel) as kein_lauf:
+        try:
+            stand = zustand.laden(pfad)
+            unlesbar = False
+        except zustand.ZustandUnlesbar:
+            stand, unlesbar = Zustand(), True
+        if kein_lauf:
+            stand = zustand.abgebrochen(stand, jetzt)
     sicherungen = ablage.gueltige(wurzel)
     naechster = _naechster_versuch(wurzel, konf, jetzt, stand)
     if unlesbar:

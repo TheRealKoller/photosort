@@ -15,7 +15,7 @@ import fcntl
 import os
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -62,11 +62,11 @@ def _stderr(zeile: str) -> None:
 
 
 @contextmanager
-def _sperre(wurzel: Path) -> Iterator[bool]:
+def _sperre(wurzel: Path, art: int = fcntl.LOCK_EX) -> Iterator[bool]:
     fd = os.open(wurzel / SPERRE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, art | fcntl.LOCK_NB)
         except BlockingIOError:
             yield False
             return
@@ -75,19 +75,13 @@ def _sperre(wurzel: Path) -> Iterator[bool]:
         os.close(fd)
 
 
-def lauf_aktiv(wurzel: Path) -> bool:
-    """Haelt gerade ein Lauf die Sperre? Legt nichts an."""
-    try:
-        fd = os.open(wurzel / SPERRE, os.O_RDONLY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
-    return False
+def lesesperre(wurzel: Path) -> AbstractContextManager[bool]:
+    """Geteilte, nicht blockierende Sperre zum Lesen des Zustands.
+
+    `True`: Kein Lauf ist aktiv, und solange die Sperre gehalten wird, beginnt keiner - ein
+    gelesenes `laeuft` ist dann sicher abgebrochen. `False`: Ein Lauf haelt die Sperre, und der
+    gelesene Stand gilt unveraendert."""
+    return _sperre(wurzel, fcntl.LOCK_SH)
 
 
 def laden_oder_neu(pfad: Path, log: Log = _stderr) -> Zustand:

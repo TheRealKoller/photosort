@@ -246,6 +246,31 @@ def test_status_shows_a_run_holding_the_lock_as_running(
     assert "Letzter Lauf: läuft" in ausgabe
 
 
+def test_status_does_not_call_a_run_aborted_that_ends_while_status_reads(
+    wurzel: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Der Lauf haelt die Sperre, waehrend `status` den Zustand liest, und endet gueltig, bevor
+    # `status` weiter rechnet. Der gelesene `laeuft`-Stand ist dann "laeuft", nie "abgebrochen".
+    pfad = wurzel / "zustand.json"
+    beginn = datetime(2026, 12, 15, 3, tzinfo=BERLIN)
+    zustand.speichern(pfad, Zustand(lauf=Lauf(beginn=beginn, ergebnis="laeuft", schritt="dump")))
+    fd = os.open(wurzel / ".lauf.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    echtes_laden = zustand.laden
+
+    def laden_und_lauf_endet(datei: Path) -> Zustand:
+        stand = echtes_laden(datei)
+        zustand.speichern(datei, Zustand(lauf=Lauf(beginn=beginn, ende=beginn, ergebnis="gueltig")))
+        os.close(fd)
+        return stand
+
+    monkeypatch.setattr(zustand, "laden", laden_und_lauf_endet)
+    code, ausgabe = _status(wurzel, capsys)
+    assert code == 0
+    assert "abgebrochen" not in ausgabe
+    assert "Letzter Lauf: läuft" in ausgabe
+
+
 def _fremde_importe(quelltext: str) -> list[str]:
     fremd = []
     for knoten in ast.walk(ast.parse(quelltext)):
