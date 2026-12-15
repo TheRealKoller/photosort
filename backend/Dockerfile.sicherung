@@ -1,0 +1,18 @@
+# Image des Dienstes `sicherung`. Die Basis ist zeichengleich das Image von `services.postgres`:
+# `pg_dump` verweigert die Arbeit gegen einen Server neuerer Hauptversion, nach einem
+# Versionswechsel scheiterte sonst jeder Lauf. Gebaut aus der Repository-Wurzel; die Wurzel-
+# `.dockerignore` gibt nur die drei kopierten Pfade frei, damit weder `.env` noch Bildcache noch
+# Anmeldezustaende ins Image gelangen. Kein `USER`: der Dienst schreibt als Root des Containers in
+# die Ablage (`0700`/`0600`).
+FROM postgres:18-alpine
+
+RUN apk add --no-cache python3 py3-psycopg tzdata
+
+COPY backend/src/photosort/__init__.py /opt/sicherung/photosort/__init__.py
+COPY backend/src/photosort/sicherung /opt/sicherung/photosort/sicherung
+COPY scripts/db-bestand.sql /opt/sicherung/db-bestand.sql
+
+ENV PYTHONPATH=/opt/sicherung
+
+ENTRYPOINT ["python3", "-m", "photosort.sicherung"]
+CMD ["dienst"]

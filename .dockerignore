@@ -1,0 +1,5 @@
+*
+!backend/src/photosort/__init__.py
+!backend/src/photosort/sicherung
+!scripts/db-bestand.sql
+**/__pycache__

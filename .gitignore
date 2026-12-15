@@ -72,3 +72,5 @@ docker-compose.override.yml
 
 # Datenbanksicherungen (docs/betrieb.md) - Vollkopie aller Daten, nie ins oeffentliche Repository
 *.dump
+# Bestandsausgaben zu den Sicherungen - tragen Projektnamen
+*.bestand.txt
