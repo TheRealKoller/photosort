@@ -1,6 +1,6 @@
 # 0685 - Regelmäßige automatische Sicherung der Datenbank
 
-**Status:** Accepted
+**Status:** Implemented ([PR #692](https://github.com/TheRealKoller/photosort/pull/692))
 **Erstellt:** 2026-12-15
 **Bezug:** [Issue #685](https://github.com/TheRealKoller/photosort/issues/685), ADR
 [`0159`](../decisions/0159-automatische-sicherung-eigener-dienst-host-verzeichnis-pruefung-im-schnappschuss.md)
