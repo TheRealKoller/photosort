@@ -227,11 +227,12 @@ def bericht(
     else:
         zeilen.append("Jüngste gültige Sicherung: keine")
     zeilen.append(_lauf_zeile(zustand.lauf, zone))
+    anzahl = f"{len(sicherungen)} Sicherung{'' if len(sicherungen) == 1 else 'en'}"
     if sicherungen:
         aelteste = sicherungen[min(sicherungen)].name
-        zeilen.append(f"Aufbewahrt: {len(sicherungen)} Sicherungen, älteste {aelteste}")
+        zeilen.append(f"Aufbewahrt: {anzahl}, älteste {aelteste}")
     else:
-        zeilen.append("Aufbewahrt: 0 Sicherungen")
+        zeilen.append(f"Aufbewahrt: {anzahl}")
     if naechster is None:
         zeilen.append("Nächster Versuch: keiner geplant")
     else:
