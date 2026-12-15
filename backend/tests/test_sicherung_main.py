@@ -101,6 +101,35 @@ def test_service_catches_up_with_private_modes_and_then_sleeps(
         assert stat.S_IMODE((wurzel / name).stat().st_mode) == 0o600
 
 
+def test_service_sleeps_when_another_run_holds_the_lock(
+    wurzel: Path, umask_zurueck: object
+) -> None:
+    schlaf: list[float] = []
+
+    def schlafen(sekunden: float) -> None:
+        schlaf.append(sekunden)
+        raise _Stopp
+
+    db = FakeDatenbank()
+    fd = os.open(wurzel / ".lauf.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with pytest.raises(_Stopp):
+            einstieg.main(
+                ["dienst"],
+                UMGEBUNG,
+                wurzel=wurzel,
+                uhr=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=BERLIN),
+                schlafen=schlafen,
+                datenbank=db,
+                log=lambda _: None,
+            )
+    finally:
+        os.close(fd)
+    assert db.aufrufe == []
+    assert schlaf == [300]
+
+
 def test_service_start_marks_an_interrupted_run(wurzel: Path, umask_zurueck: object) -> None:
     beginn = datetime(2026, 12, 15, 0, 30, tzinfo=BERLIN)
     zustand.speichern(

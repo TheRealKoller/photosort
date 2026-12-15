@@ -105,8 +105,10 @@ def _dienst(
         stand = lauf.laden_oder_neu(wurzel / lauf.ZUSTAND, _still)
         naechster = _naechster(wurzel, konf, jetzt, stand)
         if ist_faellig(jetzt, naechster):
-            lauf.lauf(wurzel, datenbank, uhr, log)
-            continue
+            if lauf.lauf(wurzel, datenbank, uhr, log) is not None:
+                continue
+            # Ein anderer Prozess haelt die Sperre: warten statt ohne Pause erneut zu versuchen.
+            naechster = None
         schlafen(schlafdauer(jetzt, naechster))
 
 
