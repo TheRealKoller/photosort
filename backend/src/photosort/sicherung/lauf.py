@@ -147,8 +147,11 @@ class _Lauf:
             with suppress(Exception):
                 self.db.probe_entfernen()
             raise
-        self.schritt("probe_entfernen")
-        self.db.probe_entfernen()
+        # Die Probe traegt eine Vollkopie: Sie wird entfernt, auch wenn das Zustandsschreiben scheitert.
+        try:
+            self.schritt("probe_entfernen")
+        finally:
+            self.db.probe_entfernen()
         return ergebnis
 
     def _sichern_und_einspielen(self) -> tuple[bytes, bytes]:
@@ -165,8 +168,10 @@ class _Lauf:
             with suppress(Exception):
                 self.db.schnappschuss_schliessen()
             raise
-        self.schritt("schnappschuss_schliessen")
-        self.db.schnappschuss_schliessen()
+        try:
+            self.schritt("schnappschuss_schliessen")
+        finally:
+            self.db.schnappschuss_schliessen()
         self.schritt("probe_einspielen")
         self.db.probe_einspielen(dump)
         self.schritt("bestand_probe")

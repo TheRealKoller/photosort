@@ -178,6 +178,34 @@ def test_tool_failure_records_step_and_exit_code(wurzel: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("schritt", "aufruf"),
+    [
+        ("schnappschuss_schliessen", "schnappschuss_schliessen"),
+        ("probe_entfernen", "probe_entfernen"),
+    ],
+)
+def test_cleanup_runs_exactly_once_even_if_writing_the_state_fails(
+    wurzel: Path, monkeypatch: pytest.MonkeyPatch, schritt: str, aufruf: str
+) -> None:
+    echtes_speichern = zustand.speichern
+
+    def platte_voll_bei_schritt(pfad: Path, stand: Zustand) -> None:
+        assert stand.lauf is not None
+        if stand.lauf.ergebnis == "laeuft" and stand.lauf.schritt == schritt:
+            raise OSError("platte voll")
+        echtes_speichern(pfad, stand)
+
+    monkeypatch.setattr(zustand, "speichern", platte_voll_bei_schritt)
+    db = FakeDatenbank()
+    ergebnis = lauf.lauf(wurzel, db, _uhr, log=lambda _: None)
+    assert ergebnis is not None
+    assert (ergebnis.ergebnis, ergebnis.schritt) == ("fehlgeschlagen", schritt)
+    assert db.namen().count(aufruf) == 1
+    assert db.namen().count("probe_entfernen") == 1
+    assert ablage.gueltige(wurzel) == {}
+
+
 def test_snapshot_is_closed_even_when_the_dump_fails(wurzel: Path) -> None:
     db = FakeDatenbank(fehler_bei="dump")
     lauf.lauf(wurzel, db, _uhr, log=lambda _: None)

@@ -84,6 +84,16 @@ def test_snapshot_is_exported_from_a_read_only_repeatable_read_transaction() -> 
     assert verbindung.geschlossen
 
 
+def test_opening_a_snapshot_closes_a_still_open_one() -> None:
+    verbindungen = [FakeVerbindung(), FakeVerbindung()]
+    offen = iter(verbindungen)
+    adapter = Postgres(abfrage=ABFRAGE, run=FakeRun(), connect=lambda: next(offen))
+    adapter.schnappschuss_oeffnen()
+    adapter.schnappschuss_oeffnen()
+    assert verbindungen[0].geschlossen
+    assert not verbindungen[1].geschlossen
+
+
 @pytest.mark.parametrize(
     "kennung", ["x'; DROP DATABASE photosort; --", "0000-0000-1 ", "abc-def-1"]
 )

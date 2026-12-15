@@ -64,6 +64,7 @@ class Postgres:
     def schnappschuss_oeffnen(self) -> str:
         """Haelt eine `REPEATABLE READ, READ ONLY`-Transaktion offen und exportiert ihren
         Schnappschuss; sie bleibt offen bis `schnappschuss_schliessen`."""
+        self.schnappschuss_schliessen()
         verbindung = self._connect()
         try:
             verbindung.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
