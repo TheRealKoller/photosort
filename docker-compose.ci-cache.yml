@@ -21,3 +21,7 @@ services:
     build:
       cache_from:
         - type=gha,scope=photosort-images
+  sicherung:
+    build:
+      cache_from:
+        - type=gha,scope=photosort-images

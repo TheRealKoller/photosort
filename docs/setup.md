@@ -26,6 +26,15 @@ im Log von `docker compose logs backend`). Auswege: die Sicherung nach
 [`betrieb.md`](./betrieb.md) wiederherstellen, oder für einen leeren Neubeginn
 `docker compose down -v` und neu starten.
 
+**Automatische Sicherung im lokalen Stack** (Spec 0685): `docker compose up` startet auch den
+Dienst `sicherung`. Er sichert die lokale Datenbank einmal täglich in das Host-Verzeichnis
+`/var/lib/photosort-sicherungen` (Besitzer root, Rechte `0700`). Jede Instanz braucht ein eigenes
+Verzeichnis — zwei Stacks in einer Ablage verdrängen sich gegenseitig die Sicherungen. Betreibt
+derselbe Rechner auch die echte Instanz, oder soll lokal woanders gesichert werden, nennt
+`SICHERUNG_VERZEICHNIS` in `.env` einen anderen absoluten Pfad, nie einen im Repository-Checkout;
+wer lokal nicht sichern will, stoppt den Dienst (`docker compose stop sicherung`). Prüf- und
+Demo-Stack (`docker-compose.e2e.yml`, `docker-compose.demo.yml`) starten ihn nicht.
+
 Bis auf `/health` und `POST /auth/login` verlangt die API ein gültiges Login (siehe [`specs/decisions/0005-auth-implementation.md`](../specs/decisions/0005-auth-implementation.md)). Die beiden Konten werden beim ersten Start per Alembic-Seed-Migration aus `AUTH_SEED_USER1_*`/`AUTH_SEED_USER2_*` (siehe `.env.example`) angelegt.
 
 Oberfläche und API teilen sich damit eine Origin: `VITE_API_BASE_URL` (wird zur Build-Zeit ins Frontend-Bundle eingebacken) steht auf `/api`, relativ und ohne Host. Das gilt unverändert für `localhost:8080` wie für einen Deploy hinter einem eigenen Reverse-Proxy (TLS-Terminierung liegt außerhalb dieses Repos, siehe [`architecture.md`](./architecture.md)) — dort genügt **eine** Route auf den `frontend`-Container. `CORS_ALLOWED_ORIGINS` wird dafür nicht gebraucht; es bleibt für Frontends auf einer anderen Origin bestehen, etwa den Vite-Dev-Server.

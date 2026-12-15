@@ -54,7 +54,9 @@ aus; eine präparierte Datei kann damit beliebige Befehle ausführen.
 
 ## Wann sichern
 
-Immer vor:
+Die automatische Sicherung (Abschnitt „Automatische Sicherung") sichert jeden Tag ohne Zutun auf
+dem Server. Zusätzlich händisch nach dem folgenden Abschnitt, und mit einer Kopie außerhalb des
+Servers, immer vor:
 
 - einem Wechsel der PostgreSQL-Hauptversion,
 - dem Löschen oder Neuanlegen von Containern, Volumes oder Stacks in Dockhand — ausdrücklich auch
@@ -150,6 +152,89 @@ set -eu
 rm -f /tmp/photosort-*.dump /tmp/photosort-*.bestand.txt /tmp/bestand-*.txt /tmp/db-bestand.sql
 ```
 
+## Automatische Sicherung
+
+Der Dienst `sicherung` des Stacks sichert die Datenbank einmal je Kalendertag, prüft jede Sicherung
+wie Schritt 3 oben und bewahrt sie gestaffelt auf. Eingerichtet wird dafür nichts: Ein ausgerollter
+Stack sichert ab dem ersten Start.
+
+**Was sie nicht übersteht.** Die Sicherungen liegen auf demselben Server. Sie überstehen das
+Löschen von Containern, Volumes und Stacks in Dockhand („Stack löschen", „ungenutzte Volumes
+aufräumen") und einen verunglückten Deploy — aber **keinen Ausfall des Servers oder seiner
+Platte**. Dafür bleibt die händische Sicherung mit Kopie außerhalb des Servers (Abschnitt
+„Sicherung anlegen und prüfen", Schritt 4) nötig.
+
+### Ort und Rechte
+
+Die Sicherungen liegen im Host-Verzeichnis `/var/lib/photosort-sicherungen`, im Container
+`sicherung` unter `/sicherungen`. Es ist ein Verzeichnis des Hosts, kein Volume — deshalb übersteht
+es das Löschen in Dockhand. Docker legt es beim ersten Start an; der Dienst setzt es auf `0700`,
+jede Datei entsteht mit `0600`, Besitzer ist Root. Kein anderer Dienst und keine Oberfläche von
+PhotoSort erreicht es.
+
+Ein anderer Ort wird in `.env` über `SICHERUNG_VERZEICHNIS` gesetzt: je Instanz ein **eigenes,
+neues, absolutes** Verzeichnis **außerhalb jedes Repository-Checkouts**, nie ein vorhandenes —
+der Dienst setzt es auf `0700`, und zwei Instanzen in einer Ablage verdrängen sich gegenseitig die
+Sicherungen. Für die Dateien gilt dasselbe wie für jede Sicherungsdatei (Abschnitt „Warum die
+Sicherungsdatei schutzwürdig ist").
+
+### Takt und Aufbewahrung
+
+- Täglich um `SICHERUNG_UHRZEIT` (Vorgabe `03:00`) in der Zeitzone `SICHERUNG_ZEITZONE` (Vorgabe
+  `Europe/Berlin`). Läuft die Instanz zu dieser Uhrzeit nicht, holt der Dienst den Lauf beim
+  nächsten Start desselben Tages nach. Ein Tag mit gültiger Sicherung bekommt keinen weiteren Lauf.
+- Gültig ist eine Sicherung erst, wenn ihre Probe-Wiederherstellung in die Prüfdatenbank
+  `photosort_autopruefung` dieselbe Bestandsausgabe liefert wie das Original. Dann liegt das Paar
+  `photosort-<Datum>.dump` und `photosort-<Datum>.bestand.txt` in der Ablage. Die Prüfdatenbank
+  ist nach jedem Lauf entfernt; eine gleichzeitige händische Sicherung stört das nicht.
+- Scheitert ein Lauf, versucht der Dienst es frühestens 60 Minuten später erneut, höchstens dreimal
+  am Tag.
+- Aufbewahrt werden die 7 jüngsten gültigen Sicherungen und je die jüngste der 4 jüngsten
+  Kalenderwochen mit einer gültigen Sicherung. Entfernt wird nur nach einer neuen gültigen
+  Sicherung; fehlgeschlagene Läufe entfernen nichts. Gelöschtes bleibt deshalb bis zu vier Wochen
+  in den Sicherungen.
+
+### Zustand prüfen
+
+Zeigt Name und Entstehungszeit der jüngsten gültigen Sicherung, den letzten Lauf (bei einem
+Fehlschlag mit dem gescheiterten Schritt), die Zahl der aufbewahrten Sicherungen und den nächsten
+Versuch. Endet mit einem Fehler, wenn der letzte Lauf fehlgeschlagen oder abgebrochen ist.
+Dockhand-Terminal des Containers `sicherung`:
+
+<!-- ci:sicherung-status -->
+```sh
+set -eu
+python3 -m photosort.sicherung status
+```
+
+Host-Weg:
+
+```sh
+docker compose exec -T sicherung python3 -m photosort.sicherung status
+```
+
+Die Liste aller Sicherungen: `ls -l /sicherungen` im selben Terminal.
+
+### Nach einem Datenverlust
+
+1. Als Erstes den Dienst `sicherung` stoppen (Dockhand: Container stoppen; Host-Weg:
+   `docker compose stop sicherung`) — sonst sichert er den beschädigten Stand, und die
+   Aufbewahrung beginnt, ältere Sicherungen zu entfernen.
+2. **Das Paar vor dem Verlust bestimmen.** Das jüngste Paar ist nicht automatisch das richtige:
+   Wurde der Stack nach dem Verlust neu ausgerollt, hat `sicherung` womöglich schon den neuen,
+   leeren Bestand gesichert — noch am selben Tag, wenn dieser bis dahin keine gültige Sicherung
+   hatte, sonst am Folgetag. Diese Sicherung ist gültig, enthält aber nur die frisch angelegten
+   Konten. Deshalb die Liste mit Entstehungszeiten ansehen und das letzte Paar wählen, das
+   **vor** dem Zeitpunkt des Verlusts entstanden ist. Host-Weg (der Dienst bleibt gestoppt):
+
+   ```sh
+   docker compose run --rm --no-deps -T --entrypoint ls sicherung -l /sicherungen
+   ```
+
+   In Dockhand: die Dateiansicht des Containers `sicherung`.
+3. Danach nach dem Abschnitt „Wiederherstellen", Schritt 2 „Aus einer automatischen Sicherung",
+   mit dem gewählten Paar.
+
 ## Wiederherstellen
 
 Ein Ablauf für alle Fälle: in eine bestehende Instanz mit Bestand, in eine frisch aufgesetzte, und
@@ -159,8 +244,9 @@ Die Sicherung wird **vor** jedem löschenden Schritt eingespielt: erst in eine n
 `photosort_neu`, und erst wenn das gelingt, ersetzt sie den Bestand. Scheitert das Einspielen —
 etwa an einer unvollständigen Datei —, bleibt der vorhandene Bestand unberührt.
 
-1. Die Dienste `backend` und `worker` stoppen (Dockhand: Container stoppen; Host-Weg:
-   `docker compose stop backend worker`). `postgres` läuft weiter.
+1. Die Dienste `backend`, `worker` und `sicherung` stoppen (Dockhand: Container stoppen;
+   Host-Weg: `docker compose stop backend worker sicherung`). `postgres` läuft weiter. Ein
+   laufender Sicherungslauf hielte eine Verbindung offen, an der das Ersetzen des Bestands scheitert.
 2. Sicherung und ihre Bestandsausgabe nach `/tmp` des Containers `postgres` hochladen; dort darf
    genau eine Datei `photosort-*.dump` liegen. Den Namen der Bestandsausgabe auf
    `/tmp/bestand-original.txt` ändern, denn diese Datei erwartet der Vergleich. Host-Weg:
@@ -172,6 +258,35 @@ etwa an einer unvollständigen Datei —, bleibt der vorhandene Bestand unberüh
 
    In Dockhand beide Dateien hochladen und die Bestandsausgabe dort auf `bestand-original.txt`
    umbenennen.
+
+   **Aus einer automatischen Sicherung** stattdessen ein Paar der Ablage direkt in den Container
+   `postgres` bringen, ohne Kopie auf der Platte des Hosts (Host-Weg, im Verzeichnis des Stacks;
+   `sicherung` bleibt dabei gestoppt). Zuerst entscheiden, **welches** Paar: nach einem
+   Datenverlust das letzte vor dem Verlust (Abschnitt „Nach einem Datenverlust", Schritt 2), nicht
+   blind das jüngste. Der Block unten nimmt das jüngste Paar — richtig nur, wenn es vor dem Verlust
+   entstanden ist. Sonst im Block die Zeile `stamm=…` durch den gewählten Namen ohne Endung
+   ersetzen, etwa `stamm=photosort-2026-12-10`.
+
+<!-- ci:auto-holen -->
+```sh
+set -eu
+holen() { docker compose run --rm --no-deps -T --entrypoint sh sicherung -c "$1"; }
+stamm=$(holen 'ls /sicherungen/photosort-*.dump | tail -n 1 | sed "s|.*/||; s|[.]dump\$||"')
+case "$stamm" in
+  photosort-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+  *) echo "keine automatische Sicherung gefunden" >&2; exit 1 ;;
+esac
+holen "cat /sicherungen/$stamm.dump" | docker compose exec -T postgres sh -c "umask 077; cat > /tmp/$stamm.dump"
+holen "cat /sicherungen/$stamm.bestand.txt" | docker compose exec -T postgres sh -c 'umask 077; cat > /tmp/bestand-original.txt'
+docker compose exec -T postgres sh -c 'ls -l /tmp/photosort-*.dump /tmp/bestand-original.txt'
+```
+
+   Der Block gibt am Ende den Namen der geholten Sicherung aus; er muss das gewählte Paar sein.
+
+   In Dockhand: im Container `sicherung` die beiden Dateien des gewählten Tages herunterladen,
+   in den Container `postgres` nach `/tmp` hochladen und die Bestandsausgabe dort auf
+   `bestand-original.txt` umbenennen. Die heruntergeladenen Dateien sind eine Kopie wie in
+   „Warum die Sicherungsdatei schutzwürdig ist" und werden danach gelöscht.
 3. Die Bestandsabfrage in den Container bringen (Block „Bestandsabfrage in den Container bringen"
    oben).
 4. Sicherung einspielen und erst nach erfolgreichem Einspielen den Bestand ersetzen:
@@ -203,8 +318,8 @@ psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/db-bestand.sql > /tmp/bes
 diff /tmp/bestand-original.txt /tmp/bestand-nachher.txt && echo "Vergleich leer"
 ```
 
-6. **Erst nach leerem Vergleich** `backend` und `worker` starten. Das Backend wird ohne weiteren
-   Befehl gesund; angemeldet wird mit den Zugangsdaten aus der Sicherung — die
+6. **Erst nach leerem Vergleich** `backend`, `worker` und `sicherung` starten. Das Backend wird
+   ohne weiteren Befehl gesund; angemeldet wird mit den Zugangsdaten aus der Sicherung — die
    `AUTH_SEED_USER*`-Werte der `.env` legen nur Konten in einer leeren Datenbank an und ändern
    kein bestehendes.
 7. Im Container aufräumen (Block „aufräumen" oben).

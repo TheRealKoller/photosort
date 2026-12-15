@@ -51,7 +51,7 @@ BACKEND_DOCKERFILE = "backend/Dockerfile"
 COVERAGE_FIXIERUNG = re.compile(r"coverage==\d")
 OVERLAY_ZEILE = re.compile(
     r"^(services:"
-    r"|  (backend|worker|frontend):"
+    r"|  (backend|worker|frontend|sicherung):"
     r"|    build:"
     r"|      (cache_from|cache_to):"
     r"|        - type=gha,scope=photosort-images(,mode=min)?)$"
