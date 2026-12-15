@@ -1,10 +1,10 @@
 # Architektur-Übersicht
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
-**Letzte Aktualisierung:** 2026-12-01 (Spec 0600 — der Export nimmt auf Wunsch RAW-Partner und
-Bearbeitungsdateien mit, getrennt gezählt und vor dem ersten Schreibzugriff geplant. Davor
-2026-11-30: Spec 0601 — der Export legt die Endauswahl in Tagesordnern ab; ältere Einträge stehen
-in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-12-15 (Spec 0685 — der Dienst `sicherung` sichert die Datenbank
+täglich, prüft jede Sicherung per Probe-Wiederherstellung und legt sie in einem Host-Verzeichnis
+ab. Davor 2026-12-01: Spec 0600 — der Export nimmt auf Wunsch RAW-Partner und Bearbeitungsdateien
+mit; ältere Einträge stehen in der Git-Historie.)
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil je Komponente und je Entität die
 Zusicherungen mitstehen, die aus dem Modell allein nicht ablesbar sind.
 
@@ -1716,6 +1716,18 @@ Verarbeitungs-Cache (Thumbnails).
   Datenbank ein Schema hat; fehlt es, während `photo_cache` gemusterte Bildkopien enthält, startet
   das Backend nicht (Exit 1), statt still Schema und Konten neu anzulegen. Nicht entscheidbar
   (Datenbank nicht erreichbar, Cache nicht lesbar) fällt geschlossen aus (Exit 2).
+- **Sicherung** (Dienst `sicherung`, Paket `photosort.sicherung`, Image auf Basis des
+  `postgres`-Images; Spec 0685, ADR
+  [`0159`](../specs/decisions/0159-automatische-sicherung-eigener-dienst-host-verzeichnis-pruefung-im-schnappschuss.md)):
+  sichert die Anwendungsdatenbank einmal je Kalendertag (`SICHERUNG_UHRZEIT`, Nachholen beim Start,
+  höchstens drei Versuche je Tag) in das Host-Verzeichnis `SICHERUNG_VERZEICHNIS` (Bind-Mount, kein
+  Volume, `0700`/`0600`). **Gültig** ist eine Sicherung erst, wenn ihre Probe-Wiederherstellung in
+  `photosort_autopruefung` dieselbe Ausgabe von `scripts/db-bestand.sql` liefert wie das Original
+  im selben exportierten Schnappschuss, und das Original ein Schema trägt; erst dann liegt das Paar
+  `photosort-<Datum>.dump`/`.bestand.txt` in der Ablage. Aufbewahrt werden die 7 neuesten gültigen
+  und die neueste je ISO-Woche der 4 neuesten Wochen; entfernt wird nur nach einer neuen gültigen
+  Sicherung. Kein Port, kein anderer Dienst bindet die Ablage ein; Zustand über
+  `python3 -m photosort.sicherung status` im Container (Anleitung in [`betrieb.md`](./betrieb.md)).
 - **Redis**: Job-Queue für den Worker.
 - **Lokaler Cache**: Docker-Volume für Thumbnails/Zwischenergebnisse, kein Ersatz für OpenCloud als
   Quelle der Wahrheit. **Implementiert (Spec
