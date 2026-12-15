@@ -268,6 +268,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Jeder Stack dieses Jobs, der den Dienst `sicherung` startet, legt seine Ablage unter dem
+      # Runner-Verzeichnis an, nie unter der Vorgabe /var/lib. `runner.temp` gibt es auf Job-Ebene
+      # nicht, deshalb ueber `$GITHUB_ENV`. Die statische Pruefung entfernt die Variable wieder.
+      - name: Ablage der automatischen Sicherung fuer diesen Job (spec 0685)
+        run: echo "SICHERUNG_VERZEICHNIS=$RUNNER_TEMP/sicherungen-job" >> "$GITHUB_ENV"
+
       # `type=gha` verlangt den `docker-container`-Treiber; der Standardtreiber des Runners kann
       # den Cache weder lesen noch schreiben.
       - name: Buildx-Builder fuer den Image-Cache einrichten (docker-compose-check)
@@ -419,6 +425,80 @@ jobs:
           echo "--- postgres veroeffentlicht keinen Port (Basis und Rueckweg) ---"
           test "$(echo "$base" | jq '.services.postgres.ports')" = "null"
           test "$(echo "$rueckweg" | jq '.services.postgres.ports')" = "null"
+      - name: Static check - automatische Sicherung (spec 0685)
+        run: |
+          set -euo pipefail
+          rm -f .env
+          # Ohne die Job-Variable: geprueft wird die Vorgabe, die ein Betreiber ohne Einrichtung
+          # bekommt.
+          compose() { env -u SICHERUNG_VERZEICHNIS docker compose "$@"; }
+          base=$(compose config --format json)
+          alle=$(compose --profile '*' config --format json)
+          s='.services.sicherung'
+
+          echo "--- Dienst ohne Profil, startet neu, kein Port, Abhaengigkeiten gesund ---"
+          test "$(echo "$base" | jq "$s.profiles")" = "null"
+          test "$(echo "$base" | jq -r "$s.restart")" = "unless-stopped"
+          test "$(echo "$base" | jq -r "$s.init")" = "true"
+          test "$(echo "$base" | jq "$s.ports")" = "null"
+          test "$(echo "$base" | jq -r "$s.depends_on.postgres.condition")" = "service_healthy"
+          test "$(echo "$base" | jq -r "$s.depends_on.backend.condition")" = "service_healthy"
+          test "$(echo "$base" | jq -r "$s.environment | keys | join(\" \")")" \
+            = "PGDATABASE PGHOST PGPASSWORD PGUSER SICHERUNG_UHRZEIT TZ"
+          test "$(echo "$base" | jq -r "$s.environment.SICHERUNG_UHRZEIT")" = "03:00"
+          test "$(echo "$base" | jq -r "$s.environment.TZ")" = "Europe/Berlin"
+
+          echo "--- Ablage: genau ein Bind-Mount mit :Z, absolute Vorgabe ausserhalb des Checkouts ---"
+          test "$(echo "$base" | jq "$s.volumes | length")" = "1"
+          test "$(echo "$base" | jq -r "$s.volumes[0].type")" = "bind"
+          test "$(echo "$base" | jq -r "$s.volumes[0].target")" = "/sicherungen"
+          test "$(echo "$base" | jq -r "$s.volumes[0].bind.selinux")" = "Z"
+          quelle=$(echo "$base" | jq -r "$s.volumes[0].source")
+          echo "Vorgabe der Ablage: $quelle"
+          test "$quelle" = "/var/lib/photosort-sicherungen"
+          case "$quelle" in /*) ;; *) echo "Ablage ist kein absoluter Pfad" >&2; exit 1 ;; esac
+          case "$quelle/" in "$PWD"/*) echo "Ablage liegt im Checkout" >&2; exit 1 ;; esac
+          andere=$(echo "$alle" | jq -r --arg q "$quelle" '.services | to_entries[]
+            | select(.key != "sicherung") | .value.volumes // [] | .[]
+            | select(.source == $q or .target == "/sicherungen") | .source')
+          test -z "$andere"
+
+          echo "--- Image: Basis gleich services.postgres.image ---"
+          datei=backend/Dockerfile.sicherung
+          test "$(echo "$base" | jq -r "$s.build.dockerfile")" = "$datei"
+          test "$(echo "$base" | jq -r "$s.build.context")" = "$PWD"
+          image=$(echo "$base" | jq -r '.services.postgres.image')
+          froms=$(grep -iE '^[[:space:]]*FROM[[:space:]]' "$datei" | awk '{print $2}')
+          echo "FROM: $froms / postgres: $image"
+          test "$froms" = "$image"
+
+          echo "--- Image: Form des Dockerfiles (genau drei feste COPY, kein ADD/ARG, kein pip) ---"
+          anweisungen=$(grep -vE '^[[:space:]]*(#|$)' "$datei")
+          if printf '%s\n' "$anweisungen" | grep -vqE '^(FROM|RUN|COPY|ENV|ENTRYPOINT|CMD) '; then
+            echo "unerwartete Anweisung in $datei" >&2
+            exit 1
+          fi
+          test "$(printf '%s\n' "$anweisungen" | grep -E '^COPY ')" = "COPY backend/src/photosort/__init__.py /opt/sicherung/photosort/__init__.py
+          COPY backend/src/photosort/sicherung /opt/sicherung/photosort/sicherung
+          COPY scripts/db-bestand.sql /opt/sicherung/db-bestand.sql"
+          test "$(printf '%s\n' "$anweisungen" | grep -E '^ENV ')" = "ENV PYTHONPATH=/opt/sicherung"
+          test "$(printf '%s\n' "$anweisungen" | grep -E '^RUN ')" = "RUN apk add --no-cache python3 py3-psycopg tzdata"
+          if grep -qi 'pip' "$datei"; then echo "pip in $datei" >&2; exit 1; fi
+
+          echo "--- Wurzel-.dockerignore ist eine Allowlist ---"
+          test "$(grep -vE '^[[:space:]]*(#|$)' .dockerignore)" = '*
+          !backend/src/photosort/__init__.py
+          !backend/src/photosort/sicherung
+          !scripts/db-bestand.sql
+          **/__pycache__'
+
+          echo "--- Pruef- und Demostack starten den Dienst nicht ---"
+          for overlay in docker-compose.e2e.yml docker-compose.demo.yml; do
+            if compose -f docker-compose.yml -f "$overlay" config --services | grep -qx sicherung; then
+              echo "$overlay startet sicherung" >&2
+              exit 1
+            fi
+          done
       - name: Static check - LANDMARK_PROVIDER/LANDMARK_MODEL/MISTRAL_API_KEY passthrough (spec 0057, 0304)
         run: |
           set -euo pipefail
@@ -677,7 +757,7 @@ jobs:
             sleep 2
           done
           test "$gesperrt" = "1"
-          docker compose $basis stop backend
+          docker compose $basis stop backend sicherung
           test "$(hauptversion "$basis")" = "18"
           test "$(public_tabellen)" = "0"
 
@@ -721,7 +801,7 @@ jobs:
           test "$(anmelden "$AUTH_SEED_USER1_PASSWORD")" != "200"
 
           echo "--- zweite Wiederherstellung ueber den uebernommenen Bestand (AK 2 bestehend) ---"
-          docker compose $basis stop backend
+          docker compose $basis stop backend sicherung
           echo "--- gekuerzte Sicherung laesst den vorhandenen Bestand unveraendert ---"
           gekuerzt_einspielen
           bestand "$basis" | cmp - "$ablage/vorher.txt"
@@ -756,6 +836,199 @@ jobs:
           test "$(hauptversion "$rueckweg")" = "16"
           bestand "$rueckweg" | cmp - "$ablage/vorher.txt"
           rm -rf "$ablage"
+          echo "Vergleich leer"
+      - name: Automatische Sicherung (spec 0685)
+        run: |
+          set -euo pipefail
+          # Isoliert vom vorherigen Schritt, siehe Kommentar oben zum IPv4-Check. Nur der
+          # Demo-Bestand, keine Repository-Secrets, kein "set -x", kein Artefakt-Upload. Eine eigene,
+          # vorher nicht existierende Ablage: Mit einer Sicherung eines frueheren Schritts loeste
+          # "heute schon gueltig" keinen Lauf aus. Die Ablage gehoert Root - Lesen, Rechtepruefung
+          # und Aufraeumen ueber sudo.
+          rm -f .env
+          basis="-f docker-compose.yml -f docker-compose.ci-cache.yml $CACHE_SCHREIBEN"
+          dateien=$(echo $basis | sed 's/-f //g; s/ /:/g')
+          ablage="$RUNNER_TEMP/sicherungen-0685"
+          tmp=$(mktemp -d)
+          test ! -e "$ablage"
+          trap 'touch "$tmp/stopp"; wait 2>/dev/null || true
+                docker compose $basis down -v --remove-orphans >/dev/null 2>&1 || true
+                sudo rm -rf "$ablage"; rm -rf "$tmp"' EXIT
+
+          export SICHERUNG_VERZEICHNIS="$ablage"
+          export SICHERUNG_UHRZEIT=00:00
+          export FRONTEND_PORT=18685
+          export POSTGRES_PASSWORD="ci-pg-password-$RANDOM"
+          export AUTH_SEED_USER1_USERNAME=ci-user1
+          export AUTH_SEED_USER1_PASSWORD="ci-password-alt-$RANDOM"
+          export AUTH_SEED_USER2_USERNAME=ci-user2
+          export AUTH_SEED_USER2_PASSWORD="ci-password-2-$RANDOM"
+          export SECRET_KEY="ci-only-secret-key-not-for-production-0685-$RANDOM"
+          altes_kennwort="$AUTH_SEED_USER1_PASSWORD"
+
+          # Markierter Anleitungsblock aus docs/betrieb.md, wie im Schritt 0684.
+          block() {
+            local inhalt
+            inhalt=$(awk -v m="<!-- ci:$1 -->" '
+              $0 == m { f = 1; next }
+              f == 1 && /^```/ { f = 2; next }
+              f == 2 && /^```/ { exit }
+              f == 2 { print }
+            ' docs/betrieb.md)
+            if [ -z "$inhalt" ]; then
+              echo "Anleitungsblock ci:$1 fehlt in docs/betrieb.md" >&2
+              return 1
+            fi
+            printf '%s\n' "$inhalt"
+          }
+          im_postgres() { local b; b=$(block "$1"); docker compose $basis exec -T postgres sh -ec "$b"; }
+          im_sicherung() { local b; b=$(block "$1"); docker compose $basis exec -T sicherung sh -ec "$b"; }
+          auf_host() { local b; b=$(block "$1"); COMPOSE_FILE="$dateien" sh -ec "$b"; }
+          warte_gesund() {
+            local cid status
+            for i in $(seq 1 60); do
+              cid=$(docker compose $basis ps -q "$1")
+              status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null || true)
+              if [ "$status" = "healthy" ]; then return 0; fi
+              sleep 2
+            done
+            echo "$1 wurde nicht gesund" >&2
+            docker compose $basis logs "$1" | tail -50 >&2
+            return 1
+          }
+          # Wartet, bis der Statusblock einen gueltigen letzten Lauf und die erwartete juengste
+          # Sicherung nennt; ein fehlgeschlagener Lauf beendet das Warten sofort.
+          warte_status() {
+            local ausgabe code
+            for i in $(seq 1 90); do
+              code=0
+              ausgabe=$(im_sicherung sicherung-status 2>/dev/null) || code=$?
+              if [ "$code" = "1" ] && printf '%s\n' "$ausgabe" | grep -q '^Letzter Lauf: fehlgeschlagen'; then
+                printf '%s\n' "$ausgabe" >&2
+                docker compose $basis logs sicherung | tail -50 >&2
+                return 1
+              fi
+              if [ "$code" = "0" ] && printf '%s\n' "$ausgabe" | grep -q '^Letzter Lauf: gültig' \
+                && printf '%s\n' "$ausgabe" | head -n 1 | grep -q "$1"; then
+                printf '%s\n' "$ausgabe"
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Kein gueltiger Lauf im Status" >&2
+            docker compose $basis logs sicherung | tail -50 >&2
+            return 1
+          }
+          ohne_pruefdatenbanken() {
+            if docker compose $basis exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d postgres -l' \
+              | grep -qE 'photosort_(auto)?pruefung'; then
+              echo "Eine Pruefdatenbank wurde nicht entfernt" >&2
+              return 1
+            fi
+          }
+          anmelden() {
+            docker compose $basis exec -T -e LOGIN_USERNAME="$AUTH_SEED_USER1_USERNAME" -e LOGIN_PASSWORD="$1" \
+              backend python -c '
+          import json, os, urllib.error, urllib.request
+          body = json.dumps({"username": os.environ["LOGIN_USERNAME"], "password": os.environ["LOGIN_PASSWORD"]}).encode()
+          request = urllib.request.Request("http://localhost:8000/auth/login", data=body, headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(request, timeout=5) as response:
+                  print(response.status)
+          except urllib.error.HTTPError as error:
+              print(error.code)
+          '
+          }
+
+          echo "=== Vorbereitung: Demo-Bestand ==="
+          docker compose $basis up -d backend
+          warte_gesund backend
+          docker compose $basis exec -T -e PHOTOSORT_DEMO_STATE_CONFIRM=yes-wipe-and-seed-demo-data \
+            backend python -m photosort.demo_state >/dev/null
+
+          echo "=== (a) Dienst und haendische Sicherung gleichzeitig, ruhige Datenbank (AK 1, 2, 3, 8) ==="
+          docker compose $basis up -d sicherung
+          auf_host abfrage-kopieren
+          im_postgres sichern
+          im_postgres pruefen
+          status=$(warte_status 'Jüngste gültige Sicherung: photosort-')
+          printf '%s\n' "$status"
+          stamm=$(printf '%s\n' "$status" | sed -n 's/^Jüngste gültige Sicherung: \(photosort-[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\)\.dump .*/\1/p')
+          test -n "$stamm"
+          datum=${stamm#photosort-}
+          echo "--- Ablage wurde angelegt, nur Root liest sie (AK 2, 9) ---"
+          test "$(sudo stat -c '%a %U' "$ablage")" = "700 root"
+          for datei in "$stamm.dump" "$stamm.bestand.txt" zustand.json; do
+            test "$(sudo stat -c '%a %U' "$ablage/$datei")" = "600 root"
+          done
+          echo "--- Bestandsausgabe der automatischen gleich der der haendischen Sicherung ---"
+          docker compose $basis exec -T postgres sh -c 'cat /tmp/photosort-*.bestand.txt' \
+            | sudo cmp - "$ablage/$stamm.bestand.txt"
+          ohne_pruefdatenbanken
+          im_postgres aufraeumen
+
+          echo "=== (b) Neuer Lauf waehrend laufender Schreibzugriffe (AK 8) ==="
+          vortag=$(date -d "$datum - 1 day" +%F)
+          sudo mv "$ablage/$stamm.bestand.txt" "$ablage/photosort-$vortag.bestand.txt"
+          sudo mv "$ablage/$stamm.dump" "$ablage/photosort-$vortag.dump"
+          docker compose $basis up -d --no-deps frontend
+          laenge() { docker compose $basis exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT length(name) FROM projects WHERE id = (SELECT min(id) FROM projects)"'; }
+          laenge_vorher=$(laenge)
+          # UPDATEs ohne Sequenzverbrauch: Sequenzstaende liegen nicht im Schnappschuss.
+          schleife() {
+            local n=0
+            while [ ! -e "$tmp/stopp" ]; do
+              docker compose $basis exec -T postgres sh -c 'psql -q -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE projects SET name = name || chr(43) WHERE id = (SELECT min(id) FROM projects)"' >/dev/null
+              n=$((n + 1))
+              echo "$n" > "$tmp/zahl"
+            done
+          }
+          schleife &
+          schleife_pid=$!
+          until [ -s "$tmp/zahl" ]; do sleep 1; done
+          zahl_vorher=$(cat "$tmp/zahl")
+          docker compose $basis restart sicherung
+          gesund_waehrenddessen=0
+          for i in $(seq 1 90); do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$FRONTEND_PORT/api/health")" = "200"
+            gesund_waehrenddessen=$((gesund_waehrenddessen + 1))
+            if printf '%s\n' "$(im_sicherung sicherung-status 2>/dev/null || true)" | head -n 1 | grep -q "$stamm.dump"; then break; fi
+            sleep 2
+          done
+          zahl_waehrenddessen=$(cat "$tmp/zahl")
+          touch "$tmp/stopp"
+          wait "$schleife_pid"
+          zahl=$(cat "$tmp/zahl")
+          echo "UPDATEs: $zahl, davon waehrend des Laufs: $((zahl_waehrenddessen - zahl_vorher)); /api/health 200: $gesund_waehrenddessen"
+          test "$zahl_waehrenddessen" -gt "$zahl_vorher"
+          test "$(( $(laenge) - laenge_vorher ))" = "$zahl"
+          warte_status "$stamm.dump"
+          ohne_pruefdatenbanken
+
+          echo "=== (c) Stack samt Volumes weg; Wiederherstellung in einen frischen Stack (AK 4, 5) ==="
+          sudo sh -c "cd '$ablage' && sha256sum photosort-*" > "$tmp/pruefsummen"
+          if sudo cmp -s "$ablage/photosort-$vortag.bestand.txt" "$ablage/$stamm.bestand.txt"; then
+            echo "Die beiden Paare sind inhaltlich gleich" >&2
+            exit 1
+          fi
+          docker compose $basis down -v
+          docker volume prune -af >/dev/null
+          sudo sh -c "cd '$ablage' && sha256sum photosort-*" | cmp - "$tmp/pruefsummen"
+          export AUTH_SEED_USER1_PASSWORD="ci-password-neu-$RANDOM"
+          docker compose $basis up -d backend
+          warte_gesund backend
+          docker compose $basis stop backend worker sicherung
+          auf_host auto-holen
+          docker compose $basis exec -T postgres cat /tmp/bestand-original.txt \
+            | sudo cmp - "$ablage/$stamm.bestand.txt"
+          auf_host abfrage-kopieren
+          im_postgres wiederherstellen
+          im_postgres vergleichen
+          docker compose $basis start backend
+          warte_gesund backend
+          test "$(anmelden "$altes_kennwort")" = "200"
+          test "$(anmelden "$AUTH_SEED_USER1_PASSWORD")" != "200"
+          im_postgres aufraeumen
           echo "Vergleich leer"
       - name: Functional check - SPA fallback in frontend nginx (spec 0016)
         run: |
