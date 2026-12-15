@@ -217,9 +217,23 @@ Die Liste aller Sicherungen: `ls -l /sicherungen` im selben Terminal.
 
 ### Nach einem Datenverlust
 
-Als Erstes den Dienst `sicherung` stoppen (Dockhand: Container stoppen; Host-Weg:
-`docker compose stop sicherung`) — sonst sichert er den beschädigten Stand, und die Aufbewahrung
-beginnt, ältere Sicherungen zu entfernen. Danach nach dem Abschnitt „Wiederherstellen".
+1. Als Erstes den Dienst `sicherung` stoppen (Dockhand: Container stoppen; Host-Weg:
+   `docker compose stop sicherung`) — sonst sichert er den beschädigten Stand, und die
+   Aufbewahrung beginnt, ältere Sicherungen zu entfernen.
+2. **Das Paar vor dem Verlust bestimmen.** Das jüngste Paar ist nicht automatisch das richtige:
+   Wurde der Stack nach dem Verlust neu ausgerollt, hat `sicherung` womöglich schon den neuen,
+   leeren Bestand gesichert — noch am selben Tag, wenn dieser bis dahin keine gültige Sicherung
+   hatte, sonst am Folgetag. Diese Sicherung ist gültig, enthält aber nur die frisch angelegten
+   Konten. Deshalb die Liste mit Entstehungszeiten ansehen und das letzte Paar wählen, das
+   **vor** dem Zeitpunkt des Verlusts entstanden ist. Host-Weg (der Dienst bleibt gestoppt):
+
+   ```sh
+   docker compose run --rm --no-deps -T --entrypoint ls sicherung -l /sicherungen
+   ```
+
+   In Dockhand: die Dateiansicht des Containers `sicherung`.
+3. Danach nach dem Abschnitt „Wiederherstellen", Schritt 2 „Aus einer automatischen Sicherung",
+   mit dem gewählten Paar.
 
 ## Wiederherstellen
 
@@ -245,9 +259,13 @@ etwa an einer unvollständigen Datei —, bleibt der vorhandene Bestand unberüh
    In Dockhand beide Dateien hochladen und die Bestandsausgabe dort auf `bestand-original.txt`
    umbenennen.
 
-   **Aus einer automatischen Sicherung** stattdessen das jüngste Paar der Ablage direkt in den
-   Container `postgres` bringen, ohne Kopie auf der Platte des Hosts (Host-Weg, im Verzeichnis
-   des Stacks; `sicherung` bleibt dabei gestoppt):
+   **Aus einer automatischen Sicherung** stattdessen ein Paar der Ablage direkt in den Container
+   `postgres` bringen, ohne Kopie auf der Platte des Hosts (Host-Weg, im Verzeichnis des Stacks;
+   `sicherung` bleibt dabei gestoppt). Zuerst entscheiden, **welches** Paar: nach einem
+   Datenverlust das letzte vor dem Verlust (Abschnitt „Nach einem Datenverlust", Schritt 2), nicht
+   blind das jüngste. Der Block unten nimmt das jüngste Paar — richtig nur, wenn es vor dem Verlust
+   entstanden ist. Sonst im Block die Zeile `stamm=…` durch den gewählten Namen ohne Endung
+   ersetzen, etwa `stamm=photosort-2026-12-10`.
 
 <!-- ci:auto-holen -->
 ```sh
@@ -263,12 +281,9 @@ holen "cat /sicherungen/$stamm.bestand.txt" | docker compose exec -T postgres sh
 docker compose exec -T postgres sh -c 'ls -l /tmp/photosort-*.dump /tmp/bestand-original.txt'
 ```
 
-   Eine **ältere** Sicherung: die Liste mit
-   `docker compose run --rm --no-deps -T --entrypoint ls sicherung -l /sicherungen` ansehen und im
-   Block die Zeile `stamm=…` durch den gewünschten Namen ohne Endung ersetzen, etwa
-   `stamm=photosort-2026-12-10`.
+   Der Block gibt am Ende den Namen der geholten Sicherung aus; er muss das gewählte Paar sein.
 
-   In Dockhand: im Container `sicherung` die beiden Dateien des gewünschten Tages herunterladen,
+   In Dockhand: im Container `sicherung` die beiden Dateien des gewählten Tages herunterladen,
    in den Container `postgres` nach `/tmp` hochladen und die Bestandsausgabe dort auf
    `bestand-original.txt` umbenennen. Die heruntergeladenen Dateien sind eine Kopie wie in
    „Warum die Sicherungsdatei schutzwürdig ist" und werden danach gelöscht.
