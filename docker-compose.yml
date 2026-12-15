@@ -165,6 +165,35 @@ services:
     volumes:
       - eye_model:/model
 
+  # Automatische Sicherung der Datenbank (Paket photosort.sicherung, Anleitung docs/betrieb.md):
+  # taeglich zu SICHERUNG_UHRZEIT, jede Sicherung per Probe-Wiederherstellung geprueft. Ohne Profil,
+  # damit ein frisch ausgerollter Stack ohne Einrichtung sichert. Die Ablage ist ein Bind-Mount auf
+  # ein absolutes Host-Verzeichnis, nie ein Volume: "down -v", "Stack loeschen" und "ungenutzte
+  # Volumes aufraeumen" in Dockhand entfernten sonst die Sicherungen mit. Nur dieser Dienst bindet
+  # sie ein, kein "ports:" - die Ablage haelt Vollkopien aller Daten und liest nur Root des Hosts.
+  # ":Z" etikettiert sie unter SELinux privat um. Verbunden wird ueber die libpq-Umgebung; das
+  # Kennwort steht in keinem Befehl.
+  sicherung:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.sicherung
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-photosort}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-photosort}
+      PGDATABASE: ${POSTGRES_DB:-photosort}
+      SICHERUNG_UHRZEIT: ${SICHERUNG_UHRZEIT:-03:00}
+      TZ: ${SICHERUNG_ZEITZONE:-Europe/Berlin}
+    volumes:
+      - ${SICHERUNG_VERZEICHNIS:-/var/lib/photosort-sicherungen}:/sicherungen:Z
+
   frontend:
     build:
       context: ./frontend

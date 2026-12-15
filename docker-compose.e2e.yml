@@ -118,6 +118,20 @@ services:
       EYE_ENABLED: "true"
       EYE_SERVICE_URL: http://eye:8090
 
+  # Die automatische Sicherung laeuft im Pruefstack nicht mit - Muster des Workers: eigenes Profil,
+  # und jede interpolierbare Angabe steht fest hier (M4), auch die Ablage. "!override" ersetzt die
+  # volumes-Liste, statt sie zu ergaenzen.
+  sicherung:
+    profiles: ["nicht-im-pruefstack"]
+    environment:
+      PGUSER: photosort
+      PGPASSWORD: e2e-only-postgres-password
+      PGDATABASE: photosort
+      SICHERUNG_UHRZEIT: "03:00"
+      TZ: Europe/Berlin
+    volumes: !override
+      - /var/lib/photosort-e2e-sicherungen:/sicherungen:Z
+
   frontend:
     build:
       args:

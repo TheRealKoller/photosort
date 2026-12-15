@@ -71,6 +71,10 @@ services:
       OPENCLOUD_DRIVE_NAME: ${OPENCLOUD_DRIVE_NAME:-}
     profiles: ["seed"]
 
+  # Der Demostack sichert nicht: Ein schlichtes "up" startet den Dienst wegen des Profils nicht.
+  sicherung:
+    profiles: ["nicht-im-demostack"]
+
 volumes:
   opencloud_demo_data:
   opencloud_demo_config:

@@ -1423,6 +1423,11 @@ jobs:
                 port_decoy=$((port_decoy + 1))
                 echo "$key=$port_decoy" >> .env
                 ;;
+              # Ein Bind-Mount-Pfad muss absolut sein, sonst liest Compose ihn als Volume-Namen
+              # und verwirft die Basisdatei. Der Koeder bleibt am Sentinel erkennbar.
+              *_VERZEICHNIS)
+                echo "$key=/$sentinel" >> .env
+                ;;
               *)
                 echo "$key=$sentinel" >> .env
                 ;;
