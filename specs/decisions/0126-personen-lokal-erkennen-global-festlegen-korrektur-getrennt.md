@@ -8,6 +8,11 @@ und Korrektur tragen optional die Box des Gesichts einer festgelegten Person, di
 zusätzlich die daraus entstandene Referenz, und der API-Prozess listet auch die unbenannten
 Gesichter eines Projekts auf. „Für unbekannte Gesichter wird nichts gespeichert" und alle übrigen
 Punkte gelten unverändert.
+**Teilweise abgelöst:** Punkt 4 („zur anderen Person" → gegen jede andere festgelegte Person),
+Punkt 5 („Person 1/2 nach Slot" → `Person <id>`) und Punkt 6 (`persons`: höchstens zwei mit
+`slot`, `UNIQUE(name_key)` bleibt → beliebig viele, `slot` entfällt, `consider_in_album` kommt
+hinzu) durch ADR [`0161`](./0161-beliebig-viele-personen-markierung-im-album.md). „Für
+unbekannte Gesichter wird nichts gespeichert" und alle übrigen Punkte gelten unverändert.
 **Datum:** 2026-09-27
 **Bezug:** [GitHub-Issue #292](https://github.com/TheRealKoller/photosort/issues/292), Spec 0292
 **Umfang:** über dem Richtwert, weil Verfahren und Datenmodell an denselben Zusicherungen hängen

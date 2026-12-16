@@ -1,6 +1,10 @@
 # 0129 - Personen als Abdeckungsziel des Auswahlvorschlags, berechnet nach der Phase `persons`
 
 **Status:** Accepted
+**Teilweise abgelöst:** Punkt 2 („Die wirksamen Personen" → nur die mit Markierung
+`consider_in_album`) durch ADR
+[`0161`](./0161-beliebig-viele-personen-markierung-im-album.md). Die übrigen Punkte gelten
+unverändert; ein Umschalten der Markierung löst weiterhin keinen Neuaufbau aus.
 **Datum:** 2026-10-01
 **Bezug:** [GitHub-Issue #548](https://github.com/TheRealKoller/photosort/issues/548), Spec 0548.
 Löst ADR [`0097`](./0097-auswahl-mit-richtwert-kontingente-je-event-und-motivgefuehrte-vergabe.md)

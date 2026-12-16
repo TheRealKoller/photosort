@@ -249,14 +249,18 @@ Verarbeitungs-Cache (Thumbnails).
     aus dem gepollten Zustand.
   - **Personen anzeigen, korrigieren, festlegen und filtern** *(Spec 0292, ADR
     [`0126`](../specs/decisions/0126-personen-lokal-erkennen-global-festlegen-korrektur-getrennt.md))*:
-    `components/PhotoPersonsSection.tsx` in `PhotoDetailPage` zeigt je festgelegter Person, ob sie
-    zugeordnet ist und mit welcher Herkunft (erkannt/von Hand), und schaltet sie per Korrektur an
-    oder ab; darunter die aufklappbare Gesichterwahl (Ausschnitte als Kacheln, **keine** Boxen über
-    der Bühne — die Bühnengeometrie bleibt unberührt), aus der ein Gesicht einer Person als
-    Referenz zugewiesen oder eine neue Person angelegt wird. Die globale Route `/persons`
-    (`pages/PersonsPage.tsx`, außerhalb des Projektkontexts) listet die Personen samt Zahl der
-    Referenzen und entfernt eine Person. Der Personenfilter (`?person=<id>`, einmal oder zweimal
-    für „beide") liegt in **einer** reinen Funktion `utils/personFilter.ts`: im Bildbestand geht er
+    `components/PhotoPersonsSection.tsx` in `PhotoDetailPage` zeigt die Personen, die das Foto
+    trägt, mit ihrer Herkunft (erkannt/von Hand) und schaltet sie per Korrektur an oder ab;
+    „Person ergänzen" öffnet das gemeinsame Auswahl-Element `PersonChoicePicker` (Reihenfolge
+    `Person.id`, keine Vorauswahl, durchsuchbar/scrollbar). Darunter die aufklappbare Gesichterwahl
+    (Ausschnitte als Kacheln, **keine** Boxen über der Bühne — die Bühnengeometrie bleibt
+    unberührt), aus der ein Gesicht einer Person als Referenz zugewiesen oder eine neue Person
+    angelegt wird (beliebig viele Personen; `slot`/`MAX_PERSONS` entfallen, Spec 0689/ADR 0161).
+    Die globale Route `/persons` (`pages/PersonsPage.tsx`, außerhalb des Projektkontexts) listet
+    die Personen samt Zahl der Referenzen, trägt den Schalter „Im Album berücksichtigen"
+    (`PUT /persons/{id}/consider-in-album`) und entfernt eine Person. Der Personenfilter
+    (`?person=<id>`, wiederholt bis `MAX_PERSON_FILTER_IDS = 100`, UND-verknüpft, Mehrfachauswahl
+    mit „Alle") liegt in **einer** reinen Funktion `utils/personFilter.ts`: im Bildbestand geht er
     an den Server, weil die Liste seitenweise lädt; im Album-Entwurf blendet er clientseitig über
     `PhotoOut.persons` aus, weil der Entwurf immer vollständig geliefert wird und seine Zählung
     unverändert bleiben muss. Die Teilschrittliste des Klassifizierungslaufs führt `persons` als
@@ -280,6 +284,9 @@ Verarbeitungs-Cache (Thumbnails).
     Ausprägung 96 px). Festlegen und Zeigen teilen `hooks/useFaceAssignment.ts` mit der
     Gesichterwahl der Detailansicht; die Großansicht öffnet über `useCurationLightbox` mit dem
     Auslöserschlüssel `${personId}:${photoId}`.
+    Bei beliebig vielen Personen (Spec 0689/ADR 0161) ersetzt eine einzeilige, haftende
+    Gruppenleiste (`<select>` „Zu Gruppe springen…" plus „Ohne Namen"-Schaltfläche) die
+    Knopfleiste; die Fotoabfrage einer Gruppe startet erst bei Sichtbarkeit oder Ansprung.
   - **Klassifizierung prüfen** *(Spec 0616, ADR
     [`0139`](../specs/decisions/0139-pruefung-von-klassifizierungsverfahren-in-der-app.md))*:
     viertes Nebenziel der Projektnavigation hinter „Personen“, damit führt das Panel unterhalb
@@ -1330,14 +1337,17 @@ Verarbeitungs-Cache (Thumbnails).
       (rein), Mutationen in `hooks/useFeedbackDiagnosis.ts`.
   - **Personen** *(Spec 0292, ADR
     [`0126`](../specs/decisions/0126-personen-lokal-erkennen-global-festlegen-korrektur-getrennt.md))*:
-    Router `api/persons.py` mit router-weiter Auth-Dependency — `GET /persons` (nach Slot),
-    `POST /persons` (Body `{name, photo_id, face_index}`: eine Person entsteht nur zusammen mit
-    ihrer ersten Referenz), `DELETE /persons/{id}`, `POST /persons/{id}/references` (Body
-    `{photo_id, face_index}`), `GET /photos/{id}/faces` (`{index, box}`, höchstens
+    Router `api/persons.py` mit router-weiter Auth-Dependency — `GET /persons` (in `Person.id`-
+    Reihenfolge, mit `{id, name, reference_count, consider_in_album}`), `POST /persons` (Body
+    `{name, photo_id, face_index}`: eine Person entsteht nur zusammen mit ihrer ersten Referenz),
+    `DELETE /persons/{id}`, `POST /persons/{id}/references` (Body `{photo_id, face_index}`),
+    `PUT /persons/{id}/consider-in-album` (Body `{consider_in_album: bool}`, strikt),
+    `GET /photos/{id}/faces` (`{index, box}`, höchstens
     `MAX_FACES_PER_PHOTO`), `GET /photos/{id}/faces/{index}/image`,
     `PUT /photos/{id}/persons/{person_id}` (Body `{applies}`). Wer ein Gesicht als Referenz zeigt,
     ordnet die Person diesem Foto zugleich per Korrektur zu. `GET /projects/{id}/photos` nimmt
-    `person_id` (höchstens zweimal, dedupliziert, UND-verknüpft) im Listenzweig; der Riegel
+    `person_id` (beliebig oft bis `MAX_PERSON_FILTER_IDS = 100`, dedupliziert, UND-verknüpft in
+    einer gruppierten `HAVING COUNT(DISTINCT …)`-Abfrage) im Listenzweig; der Riegel
     `draft` ist seit Spec 0558 in jeder Belegung `422`. `PhotoOut.persons[]` trägt je wirksam zugeordneter Person nur
     `person_id`, `origin` (`recognized`/`corrected`) und `face` (`shown`/`assigned`/`null`, Spec
     0551); Namen kommen aus `GET /persons`. Die
@@ -1366,10 +1376,11 @@ Verarbeitungs-Cache (Thumbnails).
       bei Trennung endet die Seite nach dem laufenden, spätestens nach dem nächsten Foto mit einer
       leeren `204`; die Trennung erreicht den Wächter durch `SlowAPIMiddleware` verzögert. Die
       Auflistung schreibt nichts, Antworten tragen `Cache-Control: no-store` und `nosniff`.
-    - **Schreibsperre** *(Spec 0551, ADR 0127 Punkt 2)*: `person_write_lock`, eine prozessweite
-      `asyncio.Lock`, umschließt Prüfungen, Schreiben und Commit von `POST /persons`,
-      `POST /persons/{id}/references`, `PUT /photos/{id}/persons/{person_id}` und
-      `DELETE /persons/{id}`; `detect`/`embed` laufen vorher und nie darunter. Die Sperre setzt
+    - **Schreibsperre** *(Spec 0551, ADR 0127 Punkt 2; Spec 0689, ADR 0161)*: `person_write_lock`,
+      eine prozessweite `asyncio.Lock`, umschließt Prüfungen, Schreiben und Commit von `POST /persons`,
+      `POST /persons/{id}/references`, `PUT /photos/{id}/persons/{person_id}`,
+      `DELETE /persons/{id}` und `PUT /persons/{id}/consider-in-album`; `detect`/`embed` laufen
+      vorher und nie darunter. Die Sperre setzt
       **genau einen API-Prozess** voraus (`uvicorn` ohne `--workers`, ohne `WEB_CONCURRENCY`);
       bei mehr Prozessen muss sie in die Datenbank. Zweite Linie: das bedingte Setzen der Box
       (`… AND face_box_x IS NULL`) und `UNIQUE(photo_id, person_id)`.
@@ -1643,9 +1654,10 @@ Verarbeitungs-Cache (Thumbnails).
     und ersetzt die `photo_person_detections` eines Fotos nur, wenn sie es tatsächlich verarbeitet
     hat. Die Schwerpunkte der Referenzen bildet sie einmal zu Beginn frisch aus der Datenbank; den
     Namen liest sie nie. Die Entscheidung trifft die reine Funktion
-    `person_matching.py::decide_assignments` über Ähnlichkeiten (feste Schwellen,
-    Eindeutigkeitsabstand, genau ein Kandidat je Person und Foto, unverwertbare Gesichter zählen
-    nicht); `face_analysis.py` kapselt YuNet und SFace über `cv2`. Ohne Referenz des geladenen
+    `person_matching.py::decide_assignments` über Ähnlichkeiten (feste Schwellen, Top-1/Top-2 je
+    Gesicht gegen jede andere Person, genau ein Kandidat je Person und Foto, unverwertbare Gesichter
+    zählen nicht; Spec 0689/ADR 0161); `face_analysis.py` kapselt YuNet und SFace über `cv2`. Ohne
+    Referenz des geladenen
     Modells oder bei nicht baubarem Adapter entfällt nur diese Phase. Seit Spec 0551 schreibt sie
     die Box des einen Kandidatengesichts je erkannter Person in die Erkennungszeile
     (`decide_assignments` liefert Person → Gesichtsindex); ist die Box nicht endlich, benennt sie
@@ -2480,9 +2492,11 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
     Seit Spec 0548 (ADR
     [`0129`](../specs/decisions/0129-personen-als-abdeckungsziel-des-auswahlvorschlags-nach-der-phase-persons.md))
     sind die wirksam zugeordneten Personen eines Bildes (`SelectionCandidate.person_ids`, nur Ids,
-    über `persons.py::load_effective_persons`) Abdeckungsziele wie die Motive. Sie bilden eine
-    eigene Menge neben den Motiven, ändern weder Kontingente noch das Ähnlichkeitsmaß, und ohne
-    Person in einem Event ist die Vergabe dort unverändert.
+    über `persons.py::load_effective_persons` und auf die markierten Personen beschnitten über
+    `album_considered_person_ids`, Spec 0689/ADR 0161) Abdeckungsziele wie die Motive. Sie bilden
+    eine eigene Menge neben den Motiven, ändern weder Kontingente noch das Ähnlichkeitsmaß, und
+    ohne Person in einem Event ist die Vergabe dort unverändert. `selection.py` kennt die
+    Markierung nicht.
     Auswahlfähig ist eine Rangzeile mit `rank_score IS NOT NULL` und ohne `excluded_document` am
     Foto. **Geschrieben an genau einer Stelle** (`worker/_criterion/ranking.py::apply_run_selection`, ein
     struktureller Wächter in `test_models.py` hält das fest), mit drei Auslösern: dem Kriterien-Lauf
@@ -2971,9 +2985,12 @@ direkt vor dem jeweils bestehenden best-effort-`continue`.
   (`motif_strengths.py`), gehalten von einem Wächtertest.
 - **Person / PersonReference** *(Spec 0292, ADR 0126, `models.py`; Tabellen `persons`,
   `person_references`)*: **global**, ohne Projekt- und ohne Fotobezug — eine Projektlöschung
-  berührt sie nicht. `persons.slot ∈ {1, 2}` und `persons.name_key` (NFC + `casefold` des Namens)
-  sind je eindeutig und machen „höchstens zwei" und „kein Name doppelt" auch bei gleichzeitigen
-  Anfragen strukturell wahr. `person_references.embedding` ist das 128-dimensionale, normierte
+  berührt sie nicht. `persons.name_key` (NFC + `casefold` des Namens) ist eindeutig und macht „kein
+  Name doppelt" auch bei gleichzeitigen Anfragen strukturell wahr; `slot` und `MAX_PERSONS`
+  entfallen seit Spec 0689/ADR 0161, `persons.consider_in_album` (Default `false`, Bestand nach
+  Migration `true`) steuert nur den Auswahlvorschlag. Die drei Tabellen tragen Indizes auf
+  `person_id`.
+  `person_references.embedding` ist das 128-dimensionale, normierte
   SFace-Merkmal eines ausdrücklich gezeigten Gesichts (JSON-Liste; nur endliche Werte mit Norm
   nahe 1), `model_key` das Modell, das es gebildet hat; Referenzen eines anderen Modells gehen in
   keinen Vergleich und keine Zählung ein und fallen mit der ersten Referenz des aktuellen Modells
