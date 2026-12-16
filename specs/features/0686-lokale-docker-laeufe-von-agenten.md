@@ -1,6 +1,6 @@
 # 0686 - Lokale Docker-Läufe von Agenten bleiben ruhig und im eigenen Arbeitsverzeichnis
 
-**Status:** Accepted
+**Status:** Implemented ([PR #694](https://github.com/TheRealKoller/photosort/pull/694))
 **Erstellt:** 2026-12-16
 **Bezug:** Issue [#686](https://github.com/TheRealKoller/photosort/issues/686)
 
