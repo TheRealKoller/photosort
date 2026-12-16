@@ -2,13 +2,14 @@
 
 **Status:** Living Document (kein Lifecycle, wird laufend aktualisiert)
 **Nachtrag 2026-11-30 (Spec [`0601`](../features/0601-export-tagesordner-chronologisch.md), ADR [`0156`](../decisions/0156-export-zielname-aus-tag-nummer-und-event-vor-der-uebertragung-eingefroren.md)):** Der Export plant seinen Zielpfad vor dem ersten Schreibzugriff; die Export-Sektion von Spec 0263 ist in ihren Aussagen zu `Lauf-Ordner/relative_path` und `MKCOL` je Quellordner überholt, und ein neuer Abschnitt „Ein eingefrorener Zielplan“ hält reine Funktion, Permutation, Plan-Commit, Tagesordner, `copied` und die beiden Lesepfade fest.
-**Letzte Aktualisierung:** 2026-12-13 (Spec [`0688`](../features/0688-tag-abschliessen.md) — ein Handgriff über zwei getrennte Schreibwege, ein Sprung, der nach dem Render misst, und ein Landeplatz unter einer haftenden Leiste; davor 2026-11-29: Story [`#659`](https://github.com/TheRealKoller/photosort/issues/659) — der Tagesstand je Person hängt am Kalendertag: fünf Festlegungen zu Tagesschlüssel, Mengenersatz und idempotentem Einzelweg; ältere Einträge stehen in der Git-Historie.)
+**Letzte Aktualisierung:** 2026-12-16 (Spec [`0614`](../features/0614-fotodetail-direktlink.md) — der Seitenabruf als Orakel einer Positionsabfrage und eine begrenzte Nachladeschleife; davor 2026-12-13: Spec [`0688`](../features/0688-tag-abschliessen.md) — ein Handgriff über zwei getrennte Schreibwege, ein Sprung, der nach dem Render misst, und ein Landeplatz unter einer haftenden Leiste; davor 2026-11-29: Story [`#659`](https://github.com/TheRealKoller/photosort/issues/659) — der Tagesstand je Person hängt am Kalendertag: fünf Festlegungen zu Tagesschlüssel, Mengenersatz und idempotentem Einzelweg; ältere Einträge stehen in der Git-Historie.)
 **Nachtrag 2026-11-16 (Spec [`0652`](../features/0652-pruefungen-pruefen-die-wirkung.md), ADR [`0148`](../decisions/0148-der-rote-waechtertest-traegt-eine-aussage-oder-eine-form.md)):** Die Repo-Wächter tragen drei Prüfklassen statt einer Formprüfung je Schreibweise; ein Verletzungsbeleg je Invariante und eine maschinelle Bilanz ersetzen die Negativtests (siehe Abschnitt „Repo-Konfiguration & Dokumentation").
 **Nachtrag 2026-11-23 (Spec [`0650`](../features/0650-ci-unter-fuenf-minuten.md), ADR [`0151`](../decisions/0151-ci-unter-fuenf-minuten-shards-mit-einem-aggregator.md)):** Backend und e2e laufen je in Shards; der geforderte Kontext ist der Aggregator, der `needs` auf alle Shards hält, `if: always()` trägt und die Vereinigung bewertet. Die Testmenge bleibt quelltextgleich, die Coverage-Schwelle gilt auf der Vereinigung, und die blockierende Reichweite ist selbst eine Invariante (siehe „Repo-Konfiguration & Dokumentation“).
 **Nachtrag 2026-11-26 (Spec [`0654`](../features/0654-typen-aus-der-schnittstellenbeschreibung.md), ADR [`0153`](../decisions/0153-typen-aus-der-schnittstellenbeschreibung.md)):** Der API-Vertrag wird als erzeugtes, eingechecktes Artefakt geführt und in drei Stufen geprüft (geparste Strukturen gegen `create_app().openapi()`, `api:check` in `typecheck`, `tsc` an der Aufrufstelle); die Meldung jeder Stufe nennt ihren Nachführschritt, und der Wächter `test_frontend_typen.py` prüft die erzeugten Typen statt der Handschrift (siehe „Vertragsartefakt und Nachführkette").
 **Nachtrag 2026-12-03 (Story [`#630`](https://github.com/TheRealKoller/photosort/issues/630), ADR [`0142`](../decisions/0142-heic-dekodierung-ueber-pillow-heif.md)):** Hebt eine Sicherheitsanhebung ein Wheel mit gebündelter nativer Bibliothek an, prüft ein Test die installierte Version der gebündelten Komponente gegen die Fix-Version; die Korrekturen selbst werden nicht nachgestellt, der durch eine entfallende Übergangsauflage geänderte eigene Pfad bekommt einen Nicht-Regressions-Test (siehe „Sicherheitsanhebung einer Abhängigkeit mit gebündelter nativer Bibliothek").
 **Nachtrag 2026-12-13 (Story [`#684`](https://github.com/TheRealKoller/photosort/issues/684), ADR [`0158`](../decisions/0158-postgres-18-umzug-per-sicherung-und-leerstart-sperre.md)):** Erster Testgegenstand, der eine Datenübernahme zwischen zwei Datenbank-Hauptversionen ist. Das Orakel ist eine Bestandsabfrage, deren Nicht-Leere und Empfindlichkeit selbst geprüft werden; die Leerstart-Sperre fällt bei jeder Unentscheidbarkeit geschlossen aus; und CI führt die Befehle der Betriebsanleitung aus, statt sie abzuschreiben (siehe „Ein Umzug als Testgegenstand“).
 **Nachtrag 2026-12-15 (Story [`#685`](https://github.com/TheRealKoller/photosort/issues/685), ADR [`0159`](../decisions/0159-automatische-sicherung-eigener-dienst-host-verzeichnis-pruefung-im-schnappschuss.md)):** Erster Dienst mit eigenem Takt in Ortszeit, eigener Ablage auf dem Host und Code, der in einem anderen Image läuft als im Testlauf. Takt und Aufbewahrung sind reine Funktionen über Kalendertage und ISO-Wochen, ein Importwächter hält das Paket lauffähig, und der funktionale Schritt arbeitet je Schritt in eigener Ablage (siehe „Ein Dienst mit eigenem Takt und eigener Ablage“).
+**Nachtrag 2026-12-16 (Spec [`0614`](../features/0614-fotodetail-direktlink.md)):** Deep-Link-Muster — liefert ein Endpunkt die Stelle, die ein anderer Abruf seitenweise erreicht, ist das Orakel der Seitenabruf selbst über alle Seiten und Filterkombinationen; die Nachladeschleife wird auf Ende und Anzahl der Abrufe geprüft (siehe „Eine Stelle, die ein anderer Abruf seitenweise erreicht“).
 **Umfang:** über dem Richtwert von rund 300 Zeilen, weil das Dokument je Testgegenstand das
 Muster führt, das beim nächsten gleichartigen Fall wiederverwendet wird — und die benannten
 Lücken, die nirgends sonst stehen.
@@ -1224,6 +1225,23 @@ einer Zufallsauswahl und für jeden Export, der Kennungen durch Ordnungszahlen e
 
 Gilt als Vorlage für jede künftige Sicherheitsanhebung eines Wheels mit gebündelter nativer
 Bibliothek.
+
+### Eine Stelle, die ein anderer Abruf seitenweise erreicht: der Seitenabruf als Orakel und eine begrenzte Nachladeschleife (`api/photos/_reads.py::photo_sequence_index`, `hooks/usePhotoDirectEntry.ts`) — neu für Spec [`0614`](../features/0614-fotodetail-direktlink.md)
+
+1. **Das Orakel ist der Seitenabruf, keine von Hand gerechnete Position.** Der Test ruft alle
+   Seiten des Listenendpunkts mit kleiner Seitengröße ab und prüft für **jedes** Foto, dass die
+   Positionsabfrage genau die Stelle nennt, an der der Seitenabruf es geliefert hat — ohne Filter
+   und je Filter (Bewertung, Person, kombiniert). Die Daten tragen gleiche Aufnahmezeiten und
+   absichtlich nicht chronologisch angelegte Ids, sonst bliebe ein abweichender Gleichstandsbrecher
+   unentdeckt. Ein Foto außerhalb des Filters ergibt `null`, nie eine Stelle.
+2. **Die Schleife wird auf Ende und Anzahl geprüft, nicht nur auf das Ergebnis.** Gezählt werden
+   die angeforderten Offsets: jeder genau einmal, auch unter `<StrictMode>` und bei einer
+   Invalidierung während der Suche; ein Server, der stets weitere Seiten ankündigt, endet nach der
+   Obergrenze; Daten, die sich während der Suche ändern, enden definiert statt in einer Wiederholung.
+3. **Die Zwischenzustände sind Teil der Zusage.** Der Test hält jeden gerenderten Zustand fest; ein
+   kurz aufblitzender Endzustand während der Suche ist ein Fehlschlag, auch wenn das Ende stimmt.
+
+Gilt als Vorlage für jeden künftigen Direkteinstieg in eine seitenweise geladene Folge.
 
 ## Frontend (`frontend/`, `vitest` + Testing Library)
 

@@ -498,3 +498,34 @@ test.describe('Bilddetail: kein horizontales Scrollen', () => {
     )
   })
 })
+
+/* specs/features/0614-fotodetail-direktlink.md — der Direkteinstieg jenseits der ersten Seite der
+   Folge (60 Fotos). Die Foto-Ids vergibt der Seeder bei jedem Lauf neu; die Adresse von Foto Nr. 66
+   entsteht deshalb über den echten Weg (Grid, dann Blättern), nicht zusammengebaut. */
+test.describe('Bilddetail: Direkteinstieg per Link', () => {
+  test('zeigt Foto 66 von 72 nach Neuladen und in einem frischen Tab', async ({
+    page,
+    context,
+  }) => {
+    const projectId = await demoProjectId(page, DEMO_PROJECTS.large)
+    await oeffneFoto(page, projectId, 59)
+    await expect(page.getByText('60/72')).toBeVisible()
+    const weiter = page.getByRole('button', { name: /weiter|nächst/i })
+    for (let nummer = 61; nummer <= 66; nummer += 1) {
+      await weiter.click()
+      await expect(page.getByText(`${nummer}/72`)).toBeVisible()
+    }
+    const adresse = page.url()
+
+    await page.reload()
+    await expect(page.getByText('66/72'), 'Neuladen jenseits von Foto 60').toBeVisible()
+    await expect(page).toHaveURL(adresse)
+
+    const frisch = await context.newPage()
+    await frisch.goto(adresse)
+    await expect(frisch.getByText('66/72'), 'Link in einem frischen Tab').toBeVisible()
+    await expect(frisch.getByText(/nicht in der aktuellen Auswahl/)).toHaveCount(0)
+    await frisch.getByRole('button', { name: /weiter|nächst/i }).click()
+    await expect(frisch.getByText('67/72')).toBeVisible()
+  })
+})
