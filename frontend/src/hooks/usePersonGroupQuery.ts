@@ -52,8 +52,10 @@ function personGroupState(data: GroupData | undefined, personId: number): GroupS
  * Bewertungsfilter, seitenweise. Eigener Schlüssel, NICHT der von `usePhotoSequenceQuery`: Dessen
  * Schlüssel enthält die Seitengröße nicht, und ein Neuladen setzte die Offsets mit der Seitengröße
  * des ladenden Beobachters ein - doppelte oder fehlende Fotos.
+ *
+ * `enabled` startet die Abfrage erst, wenn die Gruppe sichtbar wird oder angesprungen wurde.
  */
-export function usePersonGroupQuery(projectId: number, personId: number) {
+export function usePersonGroupQuery(projectId: number, personId: number, enabled = true) {
   const query = useInfiniteQuery<PhotoListOut, Error, GroupData, PersonGroupQueryKey, number>({
     queryKey: personGroupQueryKey(projectId, personId),
     queryFn: ({ pageParam }) =>
@@ -63,6 +65,7 @@ export function usePersonGroupQuery(projectId: number, personId: number) {
         personIds: [personId],
       }),
     initialPageParam: 0,
+    enabled,
     getNextPageParam: (_lastPage, pages, _lastParam, pageParams) => {
       const state = personGroupState({ pages, pageParams }, personId)
       return state.rest > 0 ? state.remaining.length : undefined

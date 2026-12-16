@@ -220,6 +220,18 @@
   --spacing-header: 3.5rem;
 
   /*
+   * HOEHE DER GRUPPENLEISTE DER PROJEKT-PERSONENSEITE (Spec 0689). Die Leiste haftet mit
+   * `top-header` unter der Kopfzeile und hat mit `h-groupbar` eine feste Hoehe: 3.875rem = 62px
+   * fassen die 44px hohe Gruppenauswahl plus 2x8px Polsterung und die 1px-Unterkante
+   * (Border-Box). `--spacing-below-groupbar` ist der Haftpunkt bzw. Scroll-Abstand darunter -
+   * die Statusleiste "Ohne Namen" haftet dort (`top-below-groupbar`), und angesprungene
+   * Gruppenueberschriften halten diesen Abstand (`scroll-mt-below-groupbar`). Ein Wert, die
+   * Aufrufstellen rechnen nicht selbst.
+   */
+  --spacing-groupbar: 3.875rem;
+  --spacing-below-groupbar: calc(var(--spacing-header) + var(--spacing-groupbar));
+
+  /*
    * Radienskala des Boards. Die bestehenden rounded-md- und rounded-xl-Aufrufstellen werden durch
    * den Wertetausch automatisch board-konform, ohne angefasst zu werden.
    *   xs 4px  Hotkey-Kaestchen, Fortschrittsbalken, Auswahlpunkt

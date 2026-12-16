@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '../api/client'
-import { deletePerson, listPersons } from '../api/persons'
+import { deletePerson, listPersons, setConsiderInAlbum } from '../api/persons'
 
 /** Die festgelegten Personen - global, für alle Projekte. EIN Schlüssel, damit jede Stelle
  * (Detailansicht, Filter, `/persons`) nach einer Änderung dieselbe Liste neu lädt. */
@@ -9,6 +9,20 @@ export const PERSONS_QUERY_KEY = ['persons'] as const
 
 export function usePersonsQuery() {
   return useQuery({ queryKey: PERSONS_QUERY_KEY, queryFn: listPersons })
+}
+
+/** Setzt die globale Markierung „Im Album berücksichtigen" einer Person. Nur die Personenliste
+ * wird ungültig; Fotolisten bleiben unberührt, weil der Vorschlag erst beim nächsten Auslöser
+ * folgt. */
+export function useSetConsiderInAlbumMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ personId, considerInAlbum }: { personId: number; considerInAlbum: boolean }) =>
+      setConsiderInAlbum(personId, considerInAlbum),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PERSONS_QUERY_KEY })
+    },
+  })
 }
 
 /**

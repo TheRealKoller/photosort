@@ -39,8 +39,8 @@ beforeEach(() => {
 })
 
 describe('AlbumDraftPage: Personenfilter', () => {
-  const anna: PersonOut = { id: 1, name: 'Anna', reference_count: 2 }
-  const ben: PersonOut = { id: 2, name: 'Ben', reference_count: 2 }
+  const anna: PersonOut = { id: 1, name: 'Anna', reference_count: 2, consider_in_album: false }
+  const ben: PersonOut = { id: 2, name: 'Ben', reference_count: 2, consider_in_album: false }
   const withAnna = photo(1, { persons: [{ person_id: 1, origin: 'recognized', face: null }] })
   const nobody = photo(2)
   const struckNobody = photo(4, { ratings: own('rejected') })
@@ -124,7 +124,9 @@ describe('AlbumDraftPage: Personenfilter', () => {
     await screen.findByRole('button', { name: 'Streichen: 1.jpg' })
 
     await user.click(await screen.findByRole('button', { name: 'Anna' }))
-    await user.click(screen.getByRole('button', { name: 'Beide: Anna und Ben' }))
+    await user.click(screen.getByRole('button', { name: 'Ben' }))
+    expect(screen.getByRole('button', { name: 'Anna' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Ben' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: 'Alle' }))
 
     expect(photosApi.getAlbumDraft).toHaveBeenCalledTimes(1)
@@ -248,8 +250,8 @@ describe('AlbumDraftPage: Zustände und Fremdtext', () => {
 
   it('renders a hostile person name in the filter group as plain text', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([
-      { id: 1, name: hostile, reference_count: 2 },
-      { id: 2, name: 'Ben', reference_count: 2 },
+      { id: 1, name: hostile, reference_count: 2, consider_in_album: false },
+      { id: 2, name: 'Ben', reference_count: 2, consider_in_album: false },
     ])
     renderPage({ events: [EVENT_A], items: [photo(1)] }, noObserver)
 
@@ -263,7 +265,7 @@ describe('AlbumDraftPage: Tagesstand bleibt beim Personenfilter stehen', () => {
   it('lässt Haken und Kennzahl unverändert und lädt den Tagesstand nicht neu (AK 8)', async () => {
     const user = userEvent.setup()
     vi.mocked(personsApi.listPersons).mockResolvedValue([
-      { id: 1, name: 'Anna', reference_count: 2 },
+      { id: 1, name: 'Anna', reference_count: 2, consider_in_album: false },
     ])
     vi.mocked(albumDraftDaysApi.getAlbumDraftDays).mockResolvedValue({
       collapsed: [],

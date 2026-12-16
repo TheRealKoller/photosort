@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../api/client'
 import * as personsApi from '../api/persons'
@@ -11,6 +11,7 @@ import { PERSONS_QUERY_KEY } from '../hooks/usePersons'
 import { PersonPhotoGroup } from './PersonPhotoGroup'
 import { makeQueryClient, withQuery } from '../test/render'
 import { makePhoto } from '../test/fixtures'
+import { installIntersectionObserver } from '../test/observers'
 
 vi.mock('../api/persons')
 vi.mock('../api/photos')
@@ -29,9 +30,10 @@ function listOf(items: PhotoOut[], total = items.length): PhotoListOut {
   return { items, total } as unknown as PhotoListOut
 }
 
-function renderGroup() {
+function renderGroup(active = true) {
   const queryClient = makeQueryClient()
   const props = {
+    onActivate: vi.fn(),
     onOpenLarge: vi.fn(),
     onPhotosChange: vi.fn(),
     onNameRemoved: vi.fn(),
@@ -43,9 +45,10 @@ function renderGroup() {
       <>
         <PersonPhotoGroup
           projectId={3}
-          person={{ ...ANNA, reference_count: 1 } as never}
+          person={{ ...ANNA, reference_count: 1, consider_in_album: false } as never}
           headingId="gruppe-7"
           headingRef={headingRef}
+          active={active}
           largeTriggerRef={() => () => {}}
           {...props}
         />
@@ -300,5 +303,33 @@ describe('PersonPhotoGroup - Fehler und Nachladen', () => {
     await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
 
     expect(await screen.findByText('p1.jpg')).toBeInTheDocument()
+  })
+})
+
+describe('PersonPhotoGroup - Abfrage erst bei Sichtbarkeit (Spec 0689)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('zeigt Überschrift und Platzhalter, fragt aber nichts ab, solange die Gruppe nicht aktiv ist', () => {
+    installIntersectionObserver()
+    vi.mocked(photosApi.listPhotos).mockResolvedValue(listOf([photo(1)]))
+    renderGroup(false)
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Anna' })).toBeInTheDocument()
+    expect(photosApi.listPhotos).not.toHaveBeenCalled()
+    expect(screen.queryByText('Fotos werden geladen…')).not.toBeInTheDocument()
+  })
+
+  it('meldet die Aktivierung, sobald die Gruppe sichtbar wird, und nur einmal', () => {
+    const observer = installIntersectionObserver()
+    const { onActivate } = renderGroup(false)
+
+    observer.setIntersecting(false)
+    expect(onActivate).not.toHaveBeenCalled()
+    observer.setIntersecting(true)
+    expect(onActivate).toHaveBeenCalledTimes(1)
+    expect(onActivate).toHaveBeenCalledWith(ANNA.id)
+    expect(observer.observedCount()).toBe(0)
   })
 })

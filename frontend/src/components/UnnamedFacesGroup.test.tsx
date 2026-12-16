@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { UserEvent } from '@testing-library/user-event'
 import { useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -14,8 +15,8 @@ import { makeQueryClient, withQuery } from '../test/render'
 
 vi.mock('../api/persons')
 
-const ANNA: PersonOut = { id: 7, name: 'Anna' } as PersonOut
-const BEN: PersonOut = { id: 8, name: 'Ben' } as PersonOut
+const ANNA: PersonOut = { id: 7, name: 'Anna', reference_count: 1, consider_in_album: false }
+const BEN: PersonOut = { id: 8, name: 'Ben', reference_count: 1, consider_in_album: false }
 // Ein erzeugtes, einfarbiges Stück JPEG-Anfang ohne Gesicht (S11) - base64 genügt hier.
 const CROP = btoa('\xff\xd8\xff\xe0einfarbig')
 
@@ -127,6 +128,25 @@ function cards(): HTMLElement[] {
   return within(screen.getByRole('region', { name: 'Ohne Namen' }))
     .getAllByRole('listitem')
     .filter((item) => !item.hasAttribute('aria-hidden'))
+}
+
+/** Öffnet auf der Karte das gemeinsame Auswahl-Element und wählt dort die Person. */
+async function choose(user: UserEvent, index: number, name: string): Promise<void> {
+  const item = cards()[index]
+  if (within(item).queryByRole('group', { name: 'Person wählen' }) === null) {
+    await user.click(within(item).getByRole('button', { name: 'Person wählen' }))
+  }
+  await user.click(within(cards()[index]).getByRole('button', { name: `Zuordnen: ${name}` }))
+}
+
+/** Öffnet auf der Karte das Namensformular des Auswahl-Elements. */
+async function openNewPerson(user: UserEvent, index: number): Promise<void> {
+  await user.click(within(cards()[index]).getByRole('button', { name: 'Person wählen' }))
+  await user.click(within(cards()[index]).getByRole('button', { name: 'Neue Person…' }))
+}
+
+function trigger(index: number): HTMLElement {
+  return within(cards()[index]).getByRole('button', { name: 'Person wählen' })
 }
 
 function progressLine(): HTMLElement {
@@ -272,22 +292,43 @@ describe('UnnamedFacesGroup - Liste', () => {
     }
   })
 
-  it('stellt die Namen auf jeder Karte gleich, in der Reihenfolge der Personenliste', async () => {
+  it('bietet je Karte genau einen Auslöser "Person wählen" und keine Personen vorab an', async () => {
     await loaded()
 
     for (const item of cards()) {
       const buttons = within(item).getAllByRole('button')
-      expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
-        'Zuordnen: Anna',
-        'Zuordnen: Ben',
-      ])
-      expect(buttons.map((button) => button.textContent)).toEqual(['Anna', 'Ben'])
-      expect(buttons[0].className).toBe(buttons[1].className)
-      for (const button of buttons) {
-        expect(button).not.toHaveAttribute('aria-pressed')
-      }
+      expect(buttons.map((button) => button.textContent)).toEqual(['Person wählen'])
+      expect(buttons[0]).toHaveAttribute('aria-expanded', 'false')
     }
+    expect(screen.queryByRole('button', { name: /^Zuordnen: / })).toBeNull()
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it('zeigt im Auswahl-Element jeder Karte dieselben Personen in der Reihenfolge der Liste', async () => {
+    const user = userEvent.setup()
+    await loaded()
+
+    await user.click(trigger(1))
+    const picker = within(cards()[1]).getByRole('group', { name: 'Person wählen' })
+    const buttons = within(picker).getAllByRole('button', { name: /^Zuordnen: / })
+    expect(buttons.map((button) => button.textContent)).toEqual(['Anna', 'Ben'])
+    expect(buttons[0].className).toBe(buttons[1].className)
+    for (const button of buttons) {
+      expect(button).not.toHaveAttribute('aria-pressed')
+      expect(button).not.toHaveFocus()
+    }
+    expect(within(picker).getByRole('button', { name: 'Neue Person…' })).toBeInTheDocument()
+    expect(trigger(1)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('nennt den Einleitungstext wörtlich', async () => {
+    await loaded()
+
+    expect(
+      screen.getByText(
+        'Gesichter, die noch keiner Person zugeordnet sind – auch auf Fotos, die schon einen Namen tragen. Über Menschen ohne Namen speichert PhotoSort nichts.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('zeigt außerhalb der Fortschritts- und "nicht bereit"-Zeile keine Ziffer', async () => {
@@ -307,7 +348,7 @@ describe('UnnamedFacesGroup - Liste', () => {
       ),
     )
     vi.mocked(personsApi.addReference).mockResolvedValue(assigned(ANNA, false))
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 0, 'Anna')
     await settle()
 
     const region = screen.getByRole('region', { name: 'Ohne Namen' })
@@ -332,7 +373,7 @@ describe('UnnamedFacesGroup - Liste', () => {
     vi.mocked(personsApi.addReference).mockResolvedValue(assigned(ANNA))
 
     expect(screen.getByRole('img', { name: 'Ausschnitt nicht verfügbar' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 0, 'Anna')
 
     expect(personsApi.addReference).toHaveBeenCalledWith(ANNA.id, 3, 0)
   })
@@ -346,7 +387,7 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
     const requests = vi.mocked(personsApi.listUnnamedFaces).mock.calls.length
     const url = within(cards()[1]).getByRole('img').getAttribute('src')
 
-    await user.click(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 1, 'Anna')
 
     expect(personsApi.addReference).toHaveBeenCalledExactlyOnceWith(ANNA.id, 5, 0)
     await waitFor(() => expect(cards()).toHaveLength(2))
@@ -357,7 +398,7 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
       vi.mocked(URL.revokeObjectURL).mock.calls.filter(([value]) => value === url),
     ).toHaveLength(1)
     // Fokus auf die nachrückende Karte an derselben Stelle.
-    expect(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' })).toHaveFocus()
+    expect(trigger(1)).toHaveFocus()
   })
 
   it('nennt an der Obergrenze den Satz, dass nur benannt und nicht gelernt wurde', async () => {
@@ -365,7 +406,7 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
     await loaded()
     vi.mocked(personsApi.addReference).mockResolvedValue(assigned(BEN, false))
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Ben' }))
+    await choose(user, 0, 'Ben')
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
@@ -383,12 +424,10 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
     ])
     vi.mocked(personsApi.addReference).mockResolvedValue(assigned(ANNA))
 
-    await user.click(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' }))
-    await waitFor(() =>
-      expect(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' })).toHaveFocus(),
-    )
+    await choose(user, 1, 'Anna')
+    await waitFor(() => expect(trigger(0)).toHaveFocus())
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 0, 'Anna')
     await waitFor(() =>
       expect(screen.getByRole('heading', { level: 2, name: 'Ohne Namen' })).toHaveFocus(),
     )
@@ -405,18 +444,17 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
         }),
     )
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 0, 'Anna')
     expect(within(cards()[0]).getByRole('button', { name: 'Wird gespeichert…' })).toBeDisabled()
     expect(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Ben' })).toBeDisabled()
-    const second = within(cards()[1]).getByRole('button', { name: 'Zuordnen: Ben' })
-    expect(second).toBeEnabled()
-    await user.click(second)
+    expect(trigger(1)).toBeEnabled()
+    await choose(user, 1, 'Ben')
 
     await act(async () => resolvers[1](assigned(BEN)))
     await act(async () => resolvers[0](assigned(ANNA)))
 
     await waitFor(() => expect(cards()).toHaveLength(1))
-    expect(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' })).toBeInTheDocument()
+    expect(trigger(0)).toBeInTheDocument()
   })
 
   it('hält die übrigen Karten als dieselben Knoten über Entfernen, Nachladen und Einzelabfrage', async () => {
@@ -438,7 +476,7 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
     const [first, , third] = cards()
     vi.mocked(personsApi.addReference).mockResolvedValue(assigned(ANNA))
 
-    await user.click(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 1, 'Anna')
     await waitFor(() => expect(cards()).toHaveLength(2))
     await answer(10, page([[12, 0]], null, 20, 20))
 
@@ -453,33 +491,39 @@ describe('UnnamedFacesGroup - Zuordnen', () => {
 })
 
 describe('UnnamedFacesGroup - Neue Person', () => {
-  it('bietet "Neue Person…" nur bei weniger als zwei Personen an', async () => {
-    await loaded(undefined, [ANNA, BEN])
+  it('bietet "Neue Person…" auch bei vielen festgelegten Personen an', async () => {
+    const user = userEvent.setup()
+    const many = Array.from(
+      { length: 31 },
+      (_, index) => ({ id: index + 1, name: `Person ${String(index + 1)}` }) as PersonOut,
+    )
+    await loaded(undefined, many)
 
-    expect(screen.queryByRole('button', { name: 'Neue Person…' })).not.toBeInTheDocument()
+    await user.click(trigger(0))
+    const picker = within(cards()[0]).getByRole('group', { name: 'Person wählen' })
+    expect(within(picker).getAllByRole('button', { name: /^Zuordnen: / })).toHaveLength(31)
+    expect(within(picker).getByRole('button', { name: 'Neue Person…' })).toBeInTheDocument()
   })
 
-  it('öffnet höchstens ein Formular und gibt den Fokus bei Abbrechen und Esc zurück', async () => {
+  it('öffnet höchstens ein Auswahl-Element und gibt den Fokus bei Abbrechen und Esc zurück', async () => {
     const user = userEvent.setup()
     await loaded(undefined, [ANNA])
 
-    const firstTrigger = within(cards()[0]).getByRole('button', { name: 'Neue Person…' })
-    expect(firstTrigger).toHaveAttribute('aria-expanded', 'false')
-    await user.click(firstTrigger)
+    await openNewPerson(user, 0)
     expect(screen.getByLabelText('Name der neuen Person')).toHaveFocus()
     await user.type(screen.getByLabelText('Name der neuen Person'), 'Carla')
 
-    await user.click(within(cards()[1]).getByRole('button', { name: 'Neue Person…' }))
-    expect(screen.getAllByLabelText('Name der neuen Person')).toHaveLength(1)
-    expect(within(cards()[1]).getByLabelText('Name der neuen Person')).toHaveValue('')
+    await user.click(trigger(1))
+    expect(screen.getAllByRole('group', { name: 'Person wählen' })).toHaveLength(1)
+    expect(screen.queryByLabelText('Name der neuen Person')).not.toBeInTheDocument()
 
     await user.keyboard('{Escape}')
-    expect(screen.queryByLabelText('Name der neuen Person')).not.toBeInTheDocument()
-    expect(within(cards()[1]).getByRole('button', { name: 'Neue Person…' })).toHaveFocus()
+    expect(screen.queryByRole('group', { name: 'Person wählen' })).not.toBeInTheDocument()
+    expect(trigger(1)).toHaveFocus()
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Neue Person…' }))
+    await user.click(trigger(0))
     await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
-    expect(within(cards()[0]).getByRole('button', { name: 'Neue Person…' })).toHaveFocus()
+    expect(trigger(0)).toHaveFocus()
   })
 
   it('sperrt "Festlegen" bei leerem Namen und sendet mit Enter ab', async () => {
@@ -487,7 +531,7 @@ describe('UnnamedFacesGroup - Neue Person', () => {
     await loaded(undefined, [ANNA])
     vi.mocked(personsApi.createPerson).mockResolvedValue(assigned(BEN))
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Neue Person…' }))
+    await openNewPerson(user, 0)
     const field = screen.getByLabelText('Name der neuen Person')
     await user.type(field, '   ')
     expect(screen.getByRole('button', { name: 'Festlegen' })).toBeDisabled()
@@ -500,13 +544,13 @@ describe('UnnamedFacesGroup - Neue Person', () => {
 
     expect(personsApi.createPerson).toHaveBeenCalledExactlyOnceWith('Ben', 3, 0)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Ben ist festgelegt.'))
-    // Die Personenliste lädt neu: Bei zwei Personen entfällt "Neue Person…" auf allen Karten.
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Neue Person…' })).not.toBeInTheDocument(),
-    )
-    for (const item of cards()) {
-      expect(within(item).getByRole('button', { name: 'Zuordnen: Ben' })).toBeInTheDocument()
-    }
+    expect(cards()).toHaveLength(2)
+    await waitFor(() => expect(trigger(0)).toHaveFocus())
+    // Die Personenliste lädt neu: Ben steht danach auf jeder Karte zur Wahl.
+    await user.click(trigger(0))
+    expect(
+      await within(cards()[0]).findByRole('button', { name: 'Zuordnen: Ben' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -518,7 +562,7 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
       await loaded()
       vi.mocked(personsApi.addReference).mockRejectedValue(new ApiError(409, detail))
 
-      await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' }))
+      await choose(user, 0, 'Anna')
 
       const alert = await within(cards()[0]).findByRole('alert')
       expect(alert).toHaveTextContent(detail)
@@ -526,24 +570,6 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
       expect(cards()).toHaveLength(3)
     },
   )
-
-  it('schließt bei "zwei Personen" das Formular und lädt die Personenliste neu', async () => {
-    const user = userEvent.setup()
-    const { queryClient } = await loaded(undefined, [ANNA])
-    vi.mocked(personsApi.createPerson).mockRejectedValue(
-      new ApiError(409, personsApi.PERSON_REFUSALS.limitReached),
-    )
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
-
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Neue Person…' }))
-    await user.type(screen.getByLabelText('Name der neuen Person'), 'Carla{Enter}')
-
-    expect(await within(cards()[0]).findByRole('alert')).toHaveTextContent(
-      personsApi.PERSON_REFUSALS.limitReached,
-    )
-    expect(screen.queryByLabelText('Name der neuen Person')).not.toBeInTheDocument()
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['persons'] })
-  })
 
   it.each([
     [409, 'Eine Person mit diesem Namen gibt es schon.'],
@@ -553,7 +579,7 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
     await loaded(undefined, [ANNA])
     vi.mocked(personsApi.createPerson).mockRejectedValue(new ApiError(status, detail))
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Neue Person…' }))
+    await openNewPerson(user, 0)
     const field = screen.getByLabelText('Name der neuen Person')
     await user.type(field, 'Anna{Enter}')
 
@@ -571,7 +597,7 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
     )
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Ben' }))
+    await choose(user, 0, 'Ben')
 
     expect(await within(cards()[0]).findByRole('alert')).toHaveTextContent('Person nicht gefunden.')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['persons'] })
@@ -584,14 +610,14 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
       new ApiError(409, personsApi.PERSON_REFUSALS.faceNotFound),
     )
 
-    await user.click(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 1, 'Anna')
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
         'An dieser Stelle ist auf dem Foto kein Gesicht mehr zu finden.',
       ),
     )
-    expect(within(cards()[1]).getByRole('button', { name: 'Zuordnen: Anna' })).toHaveFocus()
+    expect(trigger(1)).toHaveFocus()
     await answer(
       4,
       page(
@@ -613,7 +639,7 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
     await loaded()
     vi.mocked(personsApi.addReference).mockRejectedValue(new Error('netz'))
 
-    await user.click(within(cards()[0]).getByRole('button', { name: 'Zuordnen: Anna' }))
+    await choose(user, 0, 'Anna')
 
     expect(await within(cards()[0]).findByRole('alert')).toHaveTextContent(
       'Das Gesicht konnte nicht gespeichert werden.',
@@ -624,6 +650,6 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
 function PERSON_REFUSALS_TEXT(name: 'faceAlreadyOnPhoto' | 'faceOfOtherPerson'): string {
   return {
     faceAlreadyOnPhoto: 'Diese Person hat auf diesem Foto schon ein Gesicht.',
-    faceOfOtherPerson: 'Dieses Gesicht gehört auf diesem Foto schon der anderen Person.',
+    faceOfOtherPerson: 'Dieses Gesicht gehört auf diesem Foto schon einer anderen Person.',
   }[name]
 }

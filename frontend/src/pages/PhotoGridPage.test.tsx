@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -762,8 +762,8 @@ describe('PhotoGridPage', () => {
 })
 
 describe('PhotoGridPage: Personenfilter (Spec 0292)', () => {
-  const ANNA = { id: 7, name: 'Anna <b>', reference_count: 1 }
-  const BERTA = { id: 8, name: 'Berta', reference_count: 2 }
+  const ANNA = { id: 7, name: 'Anna <b>', reference_count: 1, consider_in_album: false }
+  const BERTA = { id: 8, name: 'Berta', reference_count: 2, consider_in_album: false }
 
   beforeEach(() => {
     setToken(makeToken({ sub: '1', username: 'testuser' }))
@@ -778,7 +778,7 @@ describe('PhotoGridPage: Personenfilter (Spec 0292)', () => {
     })
   })
 
-  it('zeigt die Gruppe erst ab einer Person, Beide nur bei zwei', async () => {
+  it('zeigt die Gruppe erst ab einer Person und nie eine Schaltfläche "Beide"', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([])
     const { unmount } = renderPage()
     await screen.findByText('1 von 1 geladen')
@@ -793,9 +793,37 @@ describe('PhotoGridPage: Personenfilter (Spec 0292)', () => {
 
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BERTA])
     renderPage()
+    expect(await screen.findByRole('button', { name: 'Berta' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Beide/ })).toBeNull()
+  })
+
+  it('wählt mehrere Personen gleichzeitig und schickt sie in Personenreihenfolge', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BERTA])
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Berta' }))
+    await user.click(screen.getByRole('button', { name: 'Anna <b>' }))
+
+    expect(screen.getByRole('button', { name: 'Anna <b>' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Berta' })).toHaveAttribute('aria-pressed', 'true')
     expect(
-      await screen.findByRole('button', { name: 'Beide: Anna <b> und Berta' }),
-    ).toBeInTheDocument()
+      within(screen.getByRole('group', { name: 'Personen' })).getByRole('button', { name: 'Alle' }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    await waitFor(() =>
+      expect(photosApi.listPhotos).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ personIds: [ANNA.id, BERTA.id] }),
+      ),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Anna <b>' }))
+    await waitFor(() =>
+      expect(photosApi.listPhotos).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ personIds: [BERTA.id] }),
+      ),
+    )
   })
 
   it('schickt person_id zusammen mit dem Bewertungsfilter an den Server', async () => {

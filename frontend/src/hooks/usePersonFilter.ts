@@ -5,9 +5,10 @@ import { parsePersonIds, withPersonIds } from '../utils/personFilter'
 import { usePersonsQuery } from './usePersons'
 
 /**
- * Der Personenfilter einer Ansicht über `?person=<id>`. Eine unbekannte Id wird erst
- * NACH dem Laden der Personen per `replace` aus der Adresse entfernt - solange die Liste lädt,
- * bleibt die Adresse unverändert.
+ * Der Personenfilter einer Ansicht über `?person=<id>`. Unbekannte oder inzwischen entfernte Ids
+ * werden erst NACH dem Laden der Personen per `replace` aus der Adresse entfernt - solange die
+ * Liste lädt, bleibt die Adresse unverändert. Die übrige Auswahl bleibt in der Reihenfolge von
+ * `GET /persons` stehen.
  */
 export function usePersonFilter(
   searchParams: URLSearchParams,
@@ -16,20 +17,25 @@ export function usePersonFilter(
   const personsQuery = usePersonsQuery()
   const personIds = parsePersonIds(searchParams)
   const known = personsQuery.data
-  const unknown =
-    known !== undefined && personIds.some((id) => !known.some((person) => person.id === id))
+  const knownIds = known?.map((person) => person.id)
+  const ordered =
+    knownIds === undefined ? personIds : knownIds.filter((id) => personIds.includes(id))
+  const needsReplace =
+    known !== undefined &&
+    (ordered.length !== personIds.length || ordered.join(',') !== personIds.join(','))
 
   useEffect(() => {
-    if (!unknown || known === undefined) {
+    if (!needsReplace || known === undefined) {
       return
     }
-    const kept = personIds.filter((id) => known.some((person) => person.id === id))
+    const kept = known.map((person) => person.id).filter((id) => personIds.includes(id))
     setSearchParams(withPersonIds(searchParams, kept), { replace: true })
-  }, [unknown, known, personIds, searchParams, setSearchParams])
+  }, [needsReplace, known, personIds, searchParams, setSearchParams])
 
   function setPersonIds(ids: readonly number[]): void {
-    setSearchParams(withPersonIds(searchParams, ids))
+    const next = knownIds === undefined ? [...ids] : knownIds.filter((id) => ids.includes(id))
+    setSearchParams(withPersonIds(searchParams, next))
   }
 
-  return { personsQuery, personIds: unknown ? [] : personIds, setPersonIds }
+  return { personsQuery, personIds: ordered, setPersonIds }
 }

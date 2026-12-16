@@ -579,7 +579,7 @@ describe('AlbumDraftPage: Tag abschließen - unabhängig von sichtbaren Fotos', 
 
   it('wirkt an einem Tag, dessen Fotos der Personenfilter alle ausblendet', async () => {
     const user = userEvent.setup()
-    const anna: PersonOut = { id: 1, name: 'Anna', reference_count: 2 }
+    const anna: PersonOut = { id: 1, name: 'Anna', reference_count: 2, consider_in_album: false }
     vi.mocked(personsApi.listPersons).mockResolvedValue([anna])
     mockDays({ collapsed: [], done: [] })
     renderPage(

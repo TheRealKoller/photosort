@@ -11,27 +11,15 @@ import { PERSONS_QUERY_KEY } from '../hooks/usePersons'
 import type { UnnamedFaces } from '../hooks/useUnnamedFaces'
 import { photoCount, ROW_CARD_CLASSES, ROW_CARD_LIST_CLASSES } from '../utils/personOverview'
 import { StaticFaceCropTile } from './FaceCropTile'
+import { PersonChoicePicker } from './PersonChoicePicker'
+import type { PersonChoiceRefusal } from './PersonChoicePicker'
 import { Alert } from './ui/alert'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
 import { Progress } from './ui/progress'
 import { Skeleton } from './ui/skeleton'
 
 const SAVE_ERROR = 'Das Gesicht konnte nicht gespeichert werden.'
 const SEARCH_ERROR = 'Die Suche nach Gesichtern ist unterbrochen.'
-
-/*
- * HEISSER PFAD: Ein Fehlgriff benennt hier nicht nur ein Foto, er bringt PhotoSort ein falsches
- * Gesicht bei - deshalb sichtbare 44px unter `sm:`. `h-auto whitespace-normal break-words`: Namen
- * bis 40 Zeichen brechen um, statt gekürzt zu werden oder die Karte zu sprengen.
- */
-const ASSIGN_BUTTON_CLASSES = 'h-auto min-h-11 whitespace-normal break-words sm:min-h-8'
-
-interface Refusal {
-  detail: string
-  /** Die Ablehnung betrifft den eingegebenen Namen (`422` oder doppelter Name). */
-  nameInvalid: boolean
-}
 
 function cardKey(face: UnnamedFaceOut): string {
   return `${face.photo_id}-${face.face_index}`
@@ -39,8 +27,9 @@ function cardKey(face: UnnamedFaceOut): string {
 
 interface UnnamedFacesGroupProps {
   projectId: number
-  /** Die festgelegten Personen in der Reihenfolge von `GET /persons`. */
-  persons: readonly PersonOut[]
+  /** Die festgelegten Personen in der Reihenfolge von `GET /persons`; `undefined`, solange sie
+   * laden oder nicht geladen werden konnten - dann ist "Person wählen" gesperrt. */
+  persons: readonly PersonOut[] | undefined
   unnamed: UnnamedFaces
   headingId: string
   headingRef: RefObject<HTMLHeadingElement | null>
@@ -48,11 +37,12 @@ interface UnnamedFacesGroupProps {
 
 /**
  * "Ohne Namen": jedes gefundene Gesicht des Projekts, das keiner Person zugeordnet ist, als
- * flache Liste in der Reihenfolge Foto-Id, dann Index. Ein Druck auf einen Namen ordnet das
- * Gesicht zu; die Karte verlässt die Liste, und die Statusleiste bleibt beim Scrollen sichtbar.
+ * flache Liste in der Reihenfolge Foto-Id, dann Index. Je Karte öffnet genau ein Auslöser „Person
+ * wählen" das gemeinsame Auswahl-Element; die Karte verlässt die Liste nach erfolgreicher
+ * Zuordnung, und die Statusleiste bleibt beim Scrollen sichtbar.
  *
  * Nichts hier zeigt eine Zahl zu einem Gesicht, schlägt eine Person vor oder fasst Gesichter
- * zusammen: Alle Namens-Schaltflächen sind auf jeder Karte gleich.
+ * zusammen: Alle Auswahl-Elemente sind auf jeder Karte gleich.
  */
 export function UnnamedFacesGroup({
   projectId,
@@ -63,19 +53,16 @@ export function UnnamedFacesGroup({
 }: UnnamedFacesGroupProps) {
   const queryClient = useQueryClient()
   const assignment = useFaceAssignment(projectId, { refreshGroup: true })
-  const formId = useId()
+  const panelId = useId()
   const progressId = useId()
   const [busy, setBusy] = useState<ReadonlyMap<string, FaceChoice>>(new Map())
-  const [refusals, setRefusals] = useState<ReadonlyMap<string, Refusal>>(new Map())
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, PersonChoiceRefusal>>(new Map())
   const [message, setMessage] = useState('')
-  const [formFor, setFormFor] = useState<string | null>(null)
-  const [draftName, setDraftName] = useState('')
+  const [openFor, setOpenFor] = useState<string | null>(null)
+  const [focusTriggerFor, setFocusTriggerFor] = useState<string | null>(null)
   /** Die Stelle der Karte, die zuletzt gegangen ist - Fokusziel nach dem nächsten Rendern. */
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
-  /** Die Karte, deren "Neue Person…" nach dem Zuklappen den Fokus bekommt. */
-  const [focusNewPersonOf, setFocusNewPersonOf] = useState<string | null>(null)
   const actionRefs = useRef(new Map<string, HTMLDivElement>())
-  const newPersonRefs = useRef(new Map<string, HTMLButtonElement>())
   const facesRef = useRef(unnamed.faces)
 
   const { faces, status, progress } = unnamed
@@ -96,25 +83,35 @@ export function UnnamedFacesGroup({
   }, [focusIndex, faces, headingRef])
 
   useLayoutEffect(() => {
-    if (focusNewPersonOf !== null) {
-      newPersonRefs.current.get(focusNewPersonOf)?.focus()
-      setFocusNewPersonOf(null)
+    if (focusTriggerFor === null) {
+      return
     }
-  }, [focusNewPersonOf])
+    const column = actionRefs.current.get(focusTriggerFor)
+    const target = column?.querySelector('button')
+    ;(target ?? headingRef.current)?.focus()
+    setFocusTriggerFor(null)
+  }, [focusTriggerFor, headingRef])
 
   function leaveCard(key: string): void {
     setFocusIndex(facesRef.current.findIndex((face) => cardKey(face) === key))
   }
 
-  function closeForm(key: string): void {
-    setFormFor(null)
-    setDraftName('')
-    setFocusNewPersonOf(key)
+  function closePicker(key: string): void {
+    setOpenFor(null)
+    setRefusals((current) => {
+      const next = new Map(current)
+      next.delete(key)
+      return next
+    })
+    setFocusTriggerFor(key)
   }
 
-  function openForm(key: string): void {
-    setFormFor(key)
-    setDraftName('')
+  function togglePicker(key: string): void {
+    if (openFor === key) {
+      closePicker(key)
+      return
+    }
+    setOpenFor(key)
     setRefusals((current) => {
       const next = new Map(current)
       next.delete(key)
@@ -138,10 +135,7 @@ export function UnnamedFacesGroup({
       })
       unnamed.removeFace(face.photo_id, face.face_index)
       setMessage(assignmentMessage(choice.kind, result.person.name, result.learned))
-      if (choice.kind === 'create') {
-        setFormFor(null)
-        setDraftName('')
-      }
+      setOpenFor((current) => (current === key ? null : current))
       leaveCard(key)
     } catch (cause) {
       const known = cause instanceof ApiError && [404, 409, 422].includes(cause.status)
@@ -152,17 +146,11 @@ export function UnnamedFacesGroup({
         unnamed.removeFace(face.photo_id, face.face_index)
         unnamed.refreshPhoto(face.photo_id, null)
         setMessage(detail)
+        setOpenFor((current) => (current === key ? null : current))
         leaveCard(key)
         return
       }
-      if (detail === PERSON_REFUSALS.limitReached) {
-        setFormFor(null)
-        setDraftName('')
-      }
-      if (
-        detail === PERSON_REFUSALS.limitReached ||
-        (cause instanceof ApiError && cause.status === 404)
-      ) {
+      if (cause instanceof ApiError && cause.status === 404) {
         void queryClient.invalidateQueries({ queryKey: PERSONS_QUERY_KEY })
       }
       const nameInvalid =
@@ -198,19 +186,23 @@ export function UnnamedFacesGroup({
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="scroll-mt-header text-lg">
+        <h2
+          id={headingId}
+          ref={headingRef}
+          tabIndex={-1}
+          className="scroll-mt-below-groupbar text-lg"
+        >
           Ohne Namen
         </h2>
         <p className="text-sm text-text">
           Gesichter, die noch keiner Person zugeordnet sind – auch auf Fotos, die schon einen Namen
-          tragen. Fremde Gesichter bleiben hier stehen: Über andere Menschen speichert PhotoSort
-          nichts.
+          tragen. Über Menschen ohne Namen speichert PhotoSort nichts.
         </p>
       </div>
 
       <div
         data-unnamed-status-bar
-        className="sticky top-header z-10 flex flex-col gap-2 border-b border-separator bg-bg py-3"
+        className="sticky top-below-groupbar z-10 flex flex-col gap-2 border-b border-separator bg-bg py-3"
       >
         <p id={progressId} className="text-sm text-text">
           {progressText}
@@ -249,9 +241,8 @@ export function UnnamedFacesGroup({
           {faces.map((face) => {
             const key = cardKey(face)
             const pressed = busy.get(key)
-            const refusal = refusals.get(key)
-            const refusalId = `${formId}-${key}-meldung`
-            const formOpen = formFor === key
+            const refusal = refusals.get(key) ?? null
+            const open = openFor === key
             return (
               <li key={key} className={ROW_CARD_CLASSES}>
                 <StaticFaceCropTile source={face.crop_jpeg} alt="Gesicht ohne Namen" />
@@ -265,102 +256,29 @@ export function UnnamedFacesGroup({
                   }}
                   className="flex min-w-0 flex-1 flex-col gap-3"
                 >
-                  {formOpen ? (
-                    <form
-                      id={`${formId}-${key}`}
-                      className="flex flex-col gap-2"
-                      onSubmit={(event) => {
-                        event.preventDefault()
-                        const name = draftName.trim()
-                        if (name.length > 0) {
-                          void assign(face, { kind: 'create', name })
-                        }
-                      }}
-                    >
-                      <label
-                        htmlFor={`${formId}-${key}-name`}
-                        className="text-xs font-medium text-text-h"
-                      >
-                        Name der neuen Person
-                      </label>
-                      <Input
-                        id={`${formId}-${key}-name`}
-                        autoFocus
-                        autoComplete="off"
-                        value={draftName}
-                        aria-invalid={refusal?.nameInvalid || undefined}
-                        aria-describedby={refusal?.nameInvalid ? refusalId : undefined}
-                        onChange={(event) => setDraftName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
-                            event.preventDefault()
-                            closeForm(key)
-                          }
-                        }}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-auto min-h-11 self-start whitespace-normal break-words sm:min-h-8"
+                    disabled={pressed !== undefined || persons === undefined}
+                    aria-expanded={open}
+                    aria-controls={`${panelId}-${key}`}
+                    onClick={() => togglePicker(key)}
+                  >
+                    Person wählen
+                  </Button>
+                  {open && persons !== undefined && (
+                    <div id={`${panelId}-${key}`}>
+                      <PersonChoicePicker
+                        persons={persons}
+                        action="assign"
+                        groupLabel="Person wählen"
+                        pending={pressed}
+                        refusal={refusal}
+                        onChoose={(choice) => void assign(face, choice)}
+                        onCancel={() => closePicker(key)}
                       />
-                      <div className="flex flex-wrap gap-3">
-                        <Button
-                          type="submit"
-                          busy={pressed !== undefined}
-                          disabled={draftName.trim().length === 0}
-                        >
-                          {pressed === undefined ? 'Festlegen' : 'Wird gespeichert…'}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          disabled={pressed !== undefined}
-                          onClick={() => closeForm(key)}
-                        >
-                          Abbrechen
-                        </Button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="flex flex-wrap gap-3">
-                      {persons.map((person) => {
-                        const isPressed =
-                          pressed?.kind === 'reference' && pressed.personId === person.id
-                        return (
-                          <Button
-                            key={person.id}
-                            variant="outline"
-                            size="sm"
-                            className={ASSIGN_BUTTON_CLASSES}
-                            disabled={pressed !== undefined}
-                            busy={isPressed}
-                            aria-label={isPressed ? undefined : `Zuordnen: ${person.name}`}
-                            onClick={() =>
-                              void assign(face, { kind: 'reference', personId: person.id })
-                            }
-                          >
-                            {isPressed ? 'Wird gespeichert…' : person.name}
-                          </Button>
-                        )
-                      })}
-                      {persons.length < 2 && (
-                        <Button
-                          ref={(element) => {
-                            if (element === null) {
-                              newPersonRefs.current.delete(key)
-                            } else {
-                              newPersonRefs.current.set(key, element)
-                            }
-                          }}
-                          variant="ghost"
-                          size="sm"
-                          disabled={pressed !== undefined}
-                          aria-expanded={false}
-                          aria-controls={`${formId}-${key}`}
-                          onClick={() => openForm(key)}
-                        >
-                          Neue Person…
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {refusal !== undefined && (
-                    <div id={refusalId}>
-                      <Alert>{refusal.detail}</Alert>
                     </div>
                   )}
                 </div>

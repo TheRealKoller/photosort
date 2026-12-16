@@ -10,7 +10,7 @@ import { makeQueryClient, queryWrapper } from '../test/render'
 vi.mock('../api/persons')
 
 const RESULT: FaceAssignmentOut = {
-  person: { id: 7, name: 'Anna', reference_count: 20 },
+  person: { id: 7, name: 'Anna', reference_count: 20, consider_in_album: false },
   learned: false,
   // Absichtlich anders als ein naives Anhängen: Die zweite Person war vorher schon da.
   photo_persons: [

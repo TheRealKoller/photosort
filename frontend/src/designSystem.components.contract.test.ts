@@ -226,6 +226,35 @@ describe('Design-Vertrag: geteiltes Hoehen-Token der fixierten Bereiche', () => 
   })
 })
 
+describe('Design-Vertrag: Gruppenleiste der Projekt-Personenseite (Spec 0689)', () => {
+  /*
+   * Die haftende Gruppenleiste hat eine feste Hoehe aus `--spacing-groupbar`; Haftpunkt der
+   * Statusleiste von "Ohne Namen" und Scroll-Abstand der Sprungziele stammen aus dem daraus
+   * abgeleiteten `--spacing-below-groupbar`. Wie beim Kopfzeilen-Token waere eine Utility ohne
+   * Regel ein stiller Fehlschlag - deshalb laeuft hier der echte Tailwind-Compiler.
+   */
+  async function producesRule(utility: string): Promise<boolean> {
+    const compiled = await compile(indexCss, { base: SRC_DIR, onDependency: () => {} })
+    const baseline = compiled.build([])
+    return compiled.build([utility]) !== baseline
+  }
+
+  it('erzeugt fuer h-groupbar, top-below-groupbar und scroll-mt-below-groupbar Regeln', async () => {
+    for (const utility of ['h-groupbar', 'top-below-groupbar', 'scroll-mt-below-groupbar']) {
+      expect(await producesRule(utility), utility).toBe(true)
+    }
+    expect(await producesRule('top-below-grupbar')).toBe(false)
+  }, 60_000)
+
+  it('fuehrt die Hoehe genau einmal und leitet den Haftpunkt aus Kopfzeile und Leiste ab', () => {
+    const groupbar = indexCss.split('\n').filter((line) => /--spacing-groupbar\s*:/.test(line))
+    expect(groupbar).toHaveLength(1)
+    expect(indexCss).toMatch(
+      /--spacing-below-groupbar:\s*calc\(var\(--spacing-header\) \+ var\(--spacing-groupbar\)\);/,
+    )
+  })
+})
+
 describe('Design-Vertrag: Typoskala', () => {
   it('legt die Board-Groessen auf die bestehenden Tailwind-Stufen', () => {
     for (const [utility, value] of [

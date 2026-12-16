@@ -49,7 +49,7 @@ const TAP_TARGET_SIZE = 44
  * einer eigenen Zusicherung: ohne sie bestuende der Spec auch dann, wenn er - etwa nach einer
  * Umbenennung eines aria-Labels - gar kein Element mehr faende.
  */
-const EXPECTED_CONTROL_COUNT = 56
+const EXPECTED_CONTROL_COUNT = 59
 
 async function assertTappable(
   control: Locator,
@@ -143,16 +143,19 @@ test('Bedienelemente des heissen Pfads sind auf 44 x 44 px treffbar', async ({ p
   // Senkrechten. Ein Fehlgriff schreibt eine Korrektur, die fuer beide Nutzer gilt. Seit Spec 0551
   // traegt die erste Person dort ein gezeigtes Gesicht; ihre Aktion heisst deshalb "Gesicht
   // zuruecknehmen" statt "Entfernen".
-  for (const [label, name] of [
-    ['Gesicht zurücknehmen', DEMO_PERSONS.short],
-    ['Ergänzen', DEMO_PERSONS.longest],
-  ] as const) {
-    await assertTappable(
-      page.getByRole('button', { name: `${label}: ${name}`, exact: true }),
-      `${label} (Personenabschnitt)`,
-    )
-    checked.push(`${label} im Personenabschnitt`)
-  }
+  // Seit Spec 0689 stehen nur die getragenen Personen als Zeile; die zweite Person erreicht man
+  // ueber "Person ergänzen" und das gemeinsame Auswahl-Element.
+  await assertTappable(
+    page.getByRole('button', { name: `Gesicht zurücknehmen: ${DEMO_PERSONS.short}`, exact: true }),
+    'Gesicht zurücknehmen (Personenabschnitt)',
+  )
+  checked.push('Gesicht zurücknehmen im Personenabschnitt')
+  await page.getByRole('button', { name: 'Person ergänzen', exact: true }).click()
+  await assertTappable(
+    page.getByRole('button', { name: `Ergänzen: ${DEMO_PERSONS.longest}`, exact: true }),
+    'Ergänzen (Auswahl-Element im Personenabschnitt)',
+  )
+  checked.push('Ergänzen im Auswahl-Element')
 
   // --- Motivkorrektur in der Einzelbildansicht ----------------------------------------------
   // Die frueher hier gepruefte Trefferflaeche "Alle Kategorien" ist mit den Kategorien entfallen
@@ -441,6 +444,25 @@ test('Bedienelemente des heissen Pfads sind auf 44 x 44 px treffbar', async ({ p
     await assertTappable(control, `${label} (Karte der Personengruppe)`)
     checked.push(`${label} der Personengruppe`)
   }
+  // Die haftende Gruppenleiste (Spec 0689): Auswahlfeld und der feste Weg zu "Ohne Namen".
+  await assertTappable(
+    page.getByRole('combobox', { name: 'Zu Gruppe springen' }),
+    'Zu Gruppe springen (Gruppenleiste)',
+  )
+  checked.push('Zu Gruppe springen')
+  await assertTappable(
+    page.getByRole('button', { name: 'Ohne Namen', exact: true }),
+    'Ohne Namen (Gruppenleiste)',
+  )
+  checked.push('Ohne Namen der Gruppenleiste')
+
+  // Der Schalter "Im Album berücksichtigen" auf der globalen Personenseite (Spec 0689).
+  await page.goto('/persons')
+  await assertTappable(
+    page.getByRole('switch', { name: 'Im Album berücksichtigen' }).first(),
+    'Im Album berücksichtigen (Personenkarte)',
+  )
+  checked.push('Im Album berücksichtigen')
 
   // --- Schrittleiste der Pipeline (specs/features/0387-schrittleiste-fortschritt.md) -----------
   // Der Wechsel von `tap-target-square` am Marker auf `tap-target` am spaltenfuellenden
