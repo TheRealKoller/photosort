@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { StrictMode, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,7 +38,7 @@ function useHarness(raw: string, ratingStatus?: RatingFilter, seen?: DirectEntry
   const photoId = parsePhotoId(raw)
   const query = usePhotoSequenceQuery(1, ratingStatus, undefined, [], photoId !== null)
   const photos = query.data?.pages.flatMap((page) => page.items) ?? []
-  const state = usePhotoDirectEntry({
+  const entry = usePhotoDirectEntry({
     projectId: 1,
     photoId,
     ratingStatus,
@@ -46,13 +47,21 @@ function useHarness(raw: string, ratingStatus?: RatingFilter, seen?: DirectEntry
     total: query.data?.pages[0]?.total ?? 0,
     sequence: query,
   })
-  seen?.push(state)
+  seen?.push(entry.state)
   const rate = useSetRatingMutation(1)
-  return { state, photos, rate }
+  return { state: entry.state, retry: entry.retry, photos, rate }
 }
 
-function setup(raw: string, options: { strict?: boolean; ratingStatus?: RatingFilter } = {}) {
+function setup(
+  raw: string,
+  options: {
+    strict?: boolean
+    ratingStatus?: RatingFilter
+    prepare?: (queryClient: QueryClient) => void
+  } = {},
+) {
   const queryClient = makeQueryClient()
+  options.prepare?.(queryClient)
   const Inner = queryWrapper(queryClient)
   const wrapper = options.strict
     ? ({ children }: { children: ReactNode }) => (
@@ -62,7 +71,10 @@ function setup(raw: string, options: { strict?: boolean; ratingStatus?: RatingFi
       )
     : Inner
   const seen: DirectEntryState[] = []
-  const rendered = renderHook(() => useHarness(raw, options.ratingStatus, seen), { wrapper })
+  const rendered = renderHook(
+    ({ raw: current }: { raw: string }) => useHarness(current, options.ratingStatus, seen),
+    { wrapper, initialProps: { raw } },
+  )
   return { ...rendered, seen, queryClient }
 }
 
@@ -236,5 +248,57 @@ describe('usePhotoDirectEntry', () => {
     })
 
     await waitFor(() => expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(2))
+  })
+
+  it('finds a second photo whose link arrives while the search for the first is running', async () => {
+    serveProject(400)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockImplementation((_projectId, photoId) =>
+      Promise.resolve({ index: photoId - 1001 }),
+    )
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const serve = vi.mocked(photosApi.listPhotos).getMockImplementation()!
+    vi.mocked(photosApi.listPhotos).mockImplementation(async (projectId, params) => {
+      if (params?.offset === 60) {
+        await gate
+      }
+      return serve(projectId, params)
+    })
+    // B's Stelle steht schon bereit, während A's Schleife noch läuft - wie eine Positionsantwort,
+    // die zwischen zwei Abrufen der Schleife eintrifft. Der Effekt für B trifft so auf die Sperre.
+    const { result, rerender } = setup('1150', {
+      prepare: (queryClient) => {
+        queryClient.setQueryDefaults(['photos', 1, 'sequence-position'], { staleTime: Infinity })
+        queryClient.setQueryData(['photos', 1, 'sequence-position', 1250, null], { index: 249 })
+      },
+    })
+    await waitFor(() => expect(requestedOffsets()).toEqual([0, 60]))
+
+    rerender({ raw: '1250' })
+    release()
+
+    await waitFor(() => expect(result.current.state).toBe('found'))
+    expect(result.current.photos.some((photo) => photo.id === 1250)).toBe(true)
+    expect(requestedOffsets()).toEqual([0, 60, 120, 180, 240])
+  })
+
+  it('turns a failed position request into an error that retry recovers from', async () => {
+    serveProject(400)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValueOnce(
+      new ApiError(500, 'Interner Fehler.'),
+    )
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValueOnce({ index: 60 })
+
+    const { result, seen } = setup('1061', { ratingStatus: 'unrated' })
+
+    await waitFor(() => expect(result.current.state).toBe('error'))
+    expect(seen).not.toContain('not-in-filter')
+
+    act(() => result.current.retry())
+
+    await waitFor(() => expect(result.current.state).toBe('found'))
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(2)
   })
 })

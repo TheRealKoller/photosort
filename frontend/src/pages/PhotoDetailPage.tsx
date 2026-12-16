@@ -192,24 +192,24 @@ export function PhotoDetailPage() {
 
   const gridPath = `/projects/${id}/photos${filterQuery}`
 
-  if (query.isLoading || query.isError || completed || !currentPhoto) {
+  const failure = query.error ?? entry.error
+  if (query.isLoading || failure !== null || completed || !currentPhoto) {
     return (
       <PhotoDetailStates
         status={
           query.isLoading
             ? 'loading'
-            : query.isError
+            : failure !== null
               ? 'error'
               : completed
                 ? 'completed'
-                : entry === 'found'
+                : entry.state === 'found'
                   ? 'locating'
-                  : entry
+                  : entry.state
         }
-        errorText={
-          query.error instanceof ApiError ? query.error.detail : 'Fehler beim Laden der Fotos.'
-        }
-        onRetry={() => void query.refetch()}
+        errorText={failure instanceof ApiError ? failure.detail : 'Fehler beim Laden der Fotos.'}
+        // Erst die Folge, dann die Position: Ohne geladene Folge gibt es keine Position zu suchen.
+        onRetry={() => (query.isError ? void query.refetch() : entry.retry())}
         gridPath={gridPath}
         unfilteredPath={
           filterQuery && currentPhotoId !== null

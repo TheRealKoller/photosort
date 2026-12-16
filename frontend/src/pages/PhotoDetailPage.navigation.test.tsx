@@ -279,6 +279,25 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
       expect(photosApi.getPhotoSequencePosition).not.toHaveBeenCalled()
     },
   )
+
+  it('shows the error state with retry when the position request fails, then finds the photo', async () => {
+    serveProject(400)
+    vi.mocked(photosApi.getPhotoSequencePosition)
+      .mockRejectedValueOnce(new ApiError(500, 'Der Server ist gerade nicht erreichbar.'))
+      .mockResolvedValueOnce({ index: 149 })
+    const user = userEvent.setup()
+
+    renderPage('/projects/1/photos/1150?filter=unrated')
+
+    expect(await screen.findByText('Der Server ist gerade nicht erreichbar.')).toBeInTheDocument()
+    expect(screen.queryByText(/nicht in der aktuellen Auswahl/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /erneut/i }))
+
+    expect(await screen.findByText('150/400')).toBeInTheDocument()
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(2)
+  })
 })
 
 /* specs/features/0497-bilddetail-urteil-zuerst.md, AK2 — die Vorbedingung der Bühnengeometrie.

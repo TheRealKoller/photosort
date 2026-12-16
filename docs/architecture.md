@@ -143,7 +143,9 @@ Verarbeitungs-Cache (Thumbnails).
       (Ladezustand der Bühne) gibt es zwei Endzustände: *nicht in der Auswahl* (im Projekt, nicht
       im Filter, oder die Daten haben sich während der Suche geändert — mit „Ohne Filter öffnen"
       bei aktivem Filter) und *gibt es in diesem Projekt nicht* (404 oder eine Foto-Id, die die
-      strenge Prüfung in `utils/photoId.ts` nicht besteht — dann ohne jede Anfrage).
+      strenge Prüfung in `utils/photoId.ts` nicht besteht — dann ohne jede Anfrage). Ein anderer
+      Fehler der Positionsabfrage ist keine Aussage über den Filter und führt in den Fehlerzustand
+      der Bühne; „Erneut versuchen" fragt dann die Position neu ab.
       **Invariante:** Seitenabruf und Positionsabfrage verwenden dieselbe Filterabfrage
       (`api/photos/_reads.py::filtered_photos_select`) und dieselbe Sortierung
       (`PHOTO_SEQUENCE_ORDER = (taken_at, id)`); weichen sie ab, nennt der Zähler eine falsche
