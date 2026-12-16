@@ -4,10 +4,12 @@ import { PhotoDetailStage } from './PhotoDetailStage'
 import { Button } from './ui/button'
 
 interface PhotoDetailStatesProps {
-  status: 'loading' | 'error' | 'completed' | 'not-found'
+  status: 'loading' | 'locating' | 'error' | 'completed' | 'not-in-filter' | 'not-in-project'
   errorText: string
   onRetry: () => void
   gridPath: string
+  /** Dasselbe Foto ohne Filter - nur bei aktivem Filter, sonst `null`. */
+  unfilteredPath: string | null
   selectionPath: string
 }
 
@@ -16,6 +18,7 @@ export function PhotoDetailStates({
   errorText,
   onRetry,
   gridPath,
+  unfilteredPath,
   selectionPath,
 }: PhotoDetailStatesProps) {
   if (status === 'completed') {
@@ -36,25 +39,50 @@ export function PhotoDetailStates({
     )
   }
 
-  if (status === 'not-found') {
+  if (status === 'not-in-filter') {
     return (
       <div className="flex flex-col items-start gap-3">
-        <p className="text-text">Foto nicht in der aktuellen Auswahl gefunden.</p>
-        <Button asChild variant="ghost">
+        <p role="status" className="text-text">
+          Foto nicht in der aktuellen Auswahl gefunden.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {unfilteredPath !== null && (
+            <Button asChild variant="secondary">
+              <Link to={unfilteredPath}>Ohne Filter öffnen</Link>
+            </Button>
+          )}
+          <Button asChild variant="ghost">
+            <Link to={gridPath}>Zurück zum Grid</Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (status === 'not-in-project') {
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <p role="status" className="text-text">
+          Dieses Foto gibt es in diesem Projekt nicht.
+        </p>
+        <Button asChild variant="secondary">
           <Link to={gridPath}>Zurück zum Grid</Link>
         </Button>
       </div>
     )
   }
 
-  /* Der Rahmen der Buehne steht in ALLEN DREI Zustaenden - ladend und fehler zeigen ihn mit
-     Platzhalter bzw. `Alert` in der Fotoflaeche statt eines vorgezogenen Satzes. Sonst springt die
-     Seite beim Eintreffen der Daten. Die Handler zeigen in diesen beiden Zustaenden ins Leere und
-     sind deshalb leer: die Buehne sperrt Bewertung und Navigation ohnehin selbst. */
+  /* Der Rahmen der Buehne steht in ALLEN Ladezustaenden und im Fehler - ladend und fehler zeigen
+     ihn mit Platzhalter bzw. `Alert` in der Fotoflaeche statt eines vorgezogenen Satzes. Sonst
+     springt die Seite beim Eintreffen der Daten. Die Handler zeigen in diesen Zustaenden ins Leere
+     und sind deshalb leer: die Buehne sperrt Bewertung und Navigation ohnehin selbst.
+
+     Die Suchmeldung steht in einer STAENDIG eingehaengten Live-Region, die nur waehrend der Suche
+     Text traegt: Eine erst mit dem Text eingehaengte Region liest ein Screenreader nicht vor. */
   return (
     <div className="flex flex-col gap-4">
       <PhotoDetailStage
-        status={status}
+        status={status === 'error' ? 'error' : 'loading'}
         counter={null}
         photoId={null}
         altText=""
@@ -71,9 +99,16 @@ export function PhotoDetailStates({
         prevDisabled
         nextDisabled
       />
-      <Button asChild variant="ghost" className="self-start">
-        <Link to={gridPath}>Zurück zum Grid</Link>
-      </Button>
+      {/* Meldung und Rückweg teilen einen Behälter ohne Lücke: Die leere Region hat so weder
+          Text noch Höhe. */}
+      <div className="flex flex-col items-start">
+        <p role="status" className="text-sm text-text not-empty:mb-4">
+          {status === 'locating' ? 'Foto wird gesucht …' : ''}
+        </p>
+        <Button asChild variant="ghost">
+          <Link to={gridPath}>Zurück zum Grid</Link>
+        </Button>
+      </div>
     </div>
   )
 }

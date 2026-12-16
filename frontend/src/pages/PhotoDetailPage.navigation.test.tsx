@@ -3,6 +3,7 @@
  */
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ApiError } from '../api/client'
 import * as photosApi from '../api/photos'
 import type { PhotoListOut } from '../api/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -165,6 +166,119 @@ describe('PhotoDetailPage', () => {
       expect(screen.getByText('1/2')).toBeInTheDocument()
     })
   })
+})
+
+/* specs/features/0614-fotodetail-direktlink.md — der Direkteinstieg jenseits der ersten Seite. */
+describe('PhotoDetailPage: Direkteinstieg per Link', () => {
+  /** Ein Projekt mit `total` Fotos; Foto Nr. n (1-basiert) trägt die Id `1000 + n`. */
+  function serveProject(total: number): void {
+    vi.mocked(photosApi.listPhotos).mockImplementation((_projectId, params = {}) => {
+      const offset = params.offset ?? 0
+      const count = Math.max(0, Math.min(params.limit ?? 60, total - offset))
+      return Promise.resolve({
+        items: Array.from({ length: count }, (_, i) =>
+          photo({ id: 1001 + offset + i, relative_path: `${1001 + offset + i}.jpg` }),
+        ),
+        total,
+      })
+    })
+  }
+
+  beforeEach(() => {
+    resetPhotoDetailMocks()
+  })
+
+  it('shows photo 150 of 400 with its counter and neighbours, searching visibly first', async () => {
+    serveProject(400)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
+    const user = userEvent.setup()
+
+    renderPage('/projects/1/photos/1150')
+
+    expect(await screen.findByText('Foto wird gesucht …')).toBeInTheDocument()
+    expect(await screen.findByText('150/400')).toBeInTheDocument()
+    expect(screen.queryByText(/nicht in der aktuellen Auswahl/)).not.toBeInTheDocument()
+    expect(photosApi.fetchPhotoImageBlobUrl).toHaveBeenCalledWith(1150, 'display')
+
+    await user.click(screen.getByRole('button', { name: /weiter|nächst/i }))
+    expect(await screen.findByText('151/400')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /zurück|vorherig/i }))
+    await user.click(screen.getByRole('button', { name: /zurück|vorherig/i }))
+    expect(await screen.findByText('149/400')).toBeInTheDocument()
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the last photo of an incomplete last page with "next" disabled', async () => {
+    serveProject(130)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 129 })
+
+    renderPage('/projects/1/photos/1130')
+
+    expect(await screen.findByText('130/130')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /weiter|nächst/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /zurück|vorherig/i })).toBeEnabled()
+  })
+
+  it('offers to open the photo without filter when it does not match the filter', async () => {
+    serveProject(10)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
+
+    renderPage('/projects/1/photos/1500?filter=unrated')
+
+    expect(
+      await screen.findByText('Foto nicht in der aktuellen Auswahl gefunden.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ohne Filter öffnen' })).toHaveAttribute(
+      'href',
+      '/projects/1/photos/1500',
+    )
+    expect(screen.getByRole('link', { name: 'Zurück zum Grid' })).toHaveAttribute(
+      'href',
+      '/projects/1/photos?filter=unrated',
+    )
+  })
+
+  it('has no "without filter" offer when no filter is active', async () => {
+    serveProject(10)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
+
+    renderPage('/projects/1/photos/1500')
+
+    expect(
+      await screen.findByText('Foto nicht in der aktuellen Auswahl gefunden.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+  })
+
+  it('says the photo does not exist in this project on a 404, without any filter offer', async () => {
+    serveProject(10)
+    vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValue(
+      new ApiError(404, 'Foto nicht gefunden.'),
+    )
+
+    renderPage('/projects/1/photos/77?filter=unrated')
+
+    expect(
+      await screen.findByText('Dieses Foto gibt es in diesem Projekt nicht.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Foto nicht gefunden/)).not.toBeInTheDocument()
+  })
+
+  it.each(['abc', '0', '-1', '1.5'])(
+    'treats the id %j as not existing without a request',
+    async (raw) => {
+      serveProject(10)
+
+      renderPage(`/projects/1/photos/${raw}`)
+
+      expect(
+        await screen.findByText('Dieses Foto gibt es in diesem Projekt nicht.'),
+      ).toBeInTheDocument()
+      expect(photosApi.listPhotos).not.toHaveBeenCalled()
+      expect(photosApi.getPhotoSequencePosition).not.toHaveBeenCalled()
+    },
+  )
 })
 
 /* specs/features/0497-bilddetail-urteil-zuerst.md, AK2 — die Vorbedingung der Bühnengeometrie.

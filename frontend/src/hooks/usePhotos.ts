@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   exchangeDraftPhoto,
   getAlbumDraft,
+  getPhotoSequencePosition,
   listDraftAlternatives,
   listPhotos,
   undoDraftExchange,
@@ -257,6 +258,7 @@ export function usePhotoSequenceQuery(
   ratingStatus?: RatingFilter,
   pageSize: number = PHOTOS_PAGE_SIZE,
   personIds: readonly number[] = [],
+  enabled: boolean = true,
 ) {
   return useInfiniteQuery({
     queryKey: photosQueryKey(projectId, ratingStatus, personIds),
@@ -267,6 +269,35 @@ export function usePhotoSequenceQuery(
       const loaded = allPages.reduce((sum, loadedPage) => sum + loadedPage.items.length, 0)
       return loaded < lastPage.total ? loaded : undefined
     },
+    enabled,
+  })
+}
+
+/**
+ * Die Stelle EINES Fotos in der gefilterten Folge. Unter dem breiten ['photos', projectId]-Präfix,
+ * damit Bewertungen und Personenkorrekturen ihn mit invalidieren - eine Bewertung kann das Foto
+ * aus dem Filter nehmen oder hineinbringen. Kein Retry: eine 404 ist eine Antwort, kein Ausfall.
+ */
+export function usePhotoSequencePositionQuery(
+  projectId: number,
+  photoId: number | null,
+  ratingStatus: RatingFilter | undefined,
+  personIds: readonly number[],
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [
+      'photos',
+      projectId,
+      'sequence-position',
+      photoId,
+      ratingStatus ?? null,
+      ...personIds,
+    ] as const,
+    queryFn: () =>
+      getPhotoSequencePosition(projectId, photoId as number, { ratingStatus, personIds }),
+    enabled: enabled && photoId !== null,
+    retry: false,
   })
 }
 

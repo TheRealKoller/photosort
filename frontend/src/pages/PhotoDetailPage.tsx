@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { generatePath, Link, useParams, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api/client'
 import type { RatingStatus } from '../api/types'
@@ -17,6 +17,7 @@ import { Button } from '../components/ui/button'
 import { useMotifCorrectionControls } from '../hooks/useMotifCorrection'
 import { useMotifsQuery } from '../hooks/useMotifs'
 import { usePhotoDetailKeys } from '../hooks/usePhotoDetailKeys'
+import { usePhotoDirectEntry } from '../hooks/usePhotoDirectEntry'
 import {
   useDeleteRatingMutation,
   usePhotoSequenceQuery,
@@ -28,6 +29,7 @@ import { usePersonFilter } from '../hooks/usePersonFilter'
 import { ownFavorite, ownRatingStatus } from '../utils/ownRating'
 import { withPersonIds } from '../utils/personFilter'
 import { parseRatingFilter } from '../utils/ratingFilter'
+import { parsePhotoId } from '../utils/photoId'
 import { eyeVerdict } from '../utils/eyeVerdict'
 
 const SWIPE_THRESHOLD_PX = 50
@@ -41,7 +43,8 @@ const MOTIF_SET_ERROR_TEXT = 'Die Motive konnten nicht geladen werden.'
 export function PhotoDetailPage() {
   const { projectId, photoId } = useParams()
   const id = Number(projectId)
-  const currentPhotoId = Number(photoId)
+  // Streng gelesen (S7): eine ungültige Id löst keine Anfrage aus und endet in "gibt es nicht".
+  const currentPhotoId = parsePhotoId(photoId)
   const [searchParams, setSearchParams] = useSearchParams()
   const filterParam = parseRatingFilter(searchParams.get('filter'))
   const ratingStatus = filterParam === '' ? undefined : filterParam
@@ -57,7 +60,13 @@ export function PhotoDetailPage() {
   const token = getToken()
   const username = token ? decodeUsername(token) : null
 
-  const query = usePhotoSequenceQuery(id, ratingStatus, undefined, personIds)
+  const query = usePhotoSequenceQuery(
+    id,
+    ratingStatus,
+    undefined,
+    personIds,
+    currentPhotoId !== null,
+  )
   const setMutation = useSetRatingMutation(id)
   const deleteMutation = useDeleteRatingMutation(id)
   const favoriteMutation = useSetFavoriteMutation(id)
@@ -72,6 +81,15 @@ export function PhotoDetailPage() {
   const total = query.data?.pages[0]?.total ?? 0
   const index = photos.findIndex((photo) => photo.id === currentPhotoId)
   const currentPhoto = index >= 0 ? photos[index] : undefined
+  const entry = usePhotoDirectEntry({
+    projectId: id,
+    photoId: currentPhotoId,
+    ratingStatus,
+    personIds,
+    photos,
+    total,
+    sequence: query,
+  })
 
   const { handlePrev, handleNext, advanceToNextUnrated, completed } = usePhotoSequenceNavigation({
     projectId: id,
@@ -184,13 +202,23 @@ export function PhotoDetailPage() {
               ? 'error'
               : completed
                 ? 'completed'
-                : 'not-found'
+                : entry === 'found'
+                  ? 'locating'
+                  : entry
         }
         errorText={
           query.error instanceof ApiError ? query.error.detail : 'Fehler beim Laden der Fotos.'
         }
         onRetry={() => void query.refetch()}
         gridPath={gridPath}
+        unfilteredPath={
+          filterQuery && currentPhotoId !== null
+            ? generatePath('/projects/:projectId/photos/:photoId', {
+                projectId: String(id),
+                photoId: String(currentPhotoId),
+              })
+            : null
+        }
         selectionPath={`/projects/${id}/selection`}
       />
     )
