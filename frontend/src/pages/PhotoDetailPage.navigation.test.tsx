@@ -3,9 +3,11 @@
  */
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ApiError } from '../api/client'
 import * as photosApi from '../api/photos'
 import type { PhotoListOut } from '../api/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { projectPages } from '../test/fixtures'
 import { photo, renderPage, resetPhotoDetailMocks, resetPersonsMock } from '../test/photoDetailPage'
 
 vi.mock('../api/motifs')
@@ -164,6 +166,127 @@ describe('PhotoDetailPage', () => {
 
       expect(screen.getByText('1/2')).toBeInTheDocument()
     })
+  })
+})
+
+/* specs/features/0614-fotodetail-direktlink.md — der Direkteinstieg jenseits der ersten Seite. */
+describe('PhotoDetailPage: Direkteinstieg per Link', () => {
+  /** Der Pfad je Foto - der Alternativtext der Bühne. */
+  const pathById = (id: number) => ({ relative_path: `${id}.jpg` })
+
+  beforeEach(() => {
+    resetPhotoDetailMocks()
+  })
+
+  it('shows photo 150 of 400 with its counter and neighbours, searching visibly first', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
+    const user = userEvent.setup()
+
+    renderPage('/projects/1/photos/1150')
+
+    expect(await screen.findByText('Foto wird gesucht …')).toBeInTheDocument()
+    expect(await screen.findByText('150/400')).toBeInTheDocument()
+    expect(screen.queryByText(/nicht in der aktuellen Auswahl/)).not.toBeInTheDocument()
+    expect(photosApi.fetchPhotoImageBlobUrl).toHaveBeenCalledWith(1150, 'display')
+
+    await user.click(screen.getByRole('button', { name: /weiter|nächst/i }))
+    expect(await screen.findByText('151/400')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /zurück|vorherig/i }))
+    await user.click(screen.getByRole('button', { name: /zurück|vorherig/i }))
+    expect(await screen.findByText('149/400')).toBeInTheDocument()
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the last photo of an incomplete last page with "next" disabled', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(130, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 129 })
+
+    renderPage('/projects/1/photos/1130')
+
+    expect(await screen.findByText('130/130')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /weiter|nächst/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /zurück|vorherig/i })).toBeEnabled()
+  })
+
+  it('offers to open the photo without filter when it does not match the filter', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
+
+    renderPage('/projects/1/photos/1500?filter=unrated')
+
+    expect(
+      await screen.findByText('Foto nicht in der aktuellen Auswahl gefunden.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ohne Filter öffnen' })).toHaveAttribute(
+      'href',
+      '/projects/1/photos/1500',
+    )
+    expect(screen.getByRole('link', { name: 'Zurück zum Grid' })).toHaveAttribute(
+      'href',
+      '/projects/1/photos?filter=unrated',
+    )
+  })
+
+  it('has no "without filter" offer when no filter is active', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
+
+    renderPage('/projects/1/photos/1500')
+
+    expect(
+      await screen.findByText('Foto nicht in der aktuellen Auswahl gefunden.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+  })
+
+  it('says the photo does not exist in this project on a 404, without any filter offer', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValue(
+      new ApiError(404, 'Foto nicht gefunden.'),
+    )
+
+    renderPage('/projects/1/photos/77?filter=unrated')
+
+    expect(
+      await screen.findByText('Dieses Foto gibt es in diesem Projekt nicht.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Foto nicht gefunden/)).not.toBeInTheDocument()
+  })
+
+  it.each(['abc', '0', '-1', '1.5'])(
+    'treats the id %j as not existing without a request',
+    async (raw) => {
+      vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
+
+      renderPage(`/projects/1/photos/${raw}`)
+
+      expect(
+        await screen.findByText('Dieses Foto gibt es in diesem Projekt nicht.'),
+      ).toBeInTheDocument()
+      expect(photosApi.listPhotos).not.toHaveBeenCalled()
+      expect(photosApi.getPhotoSequencePosition).not.toHaveBeenCalled()
+    },
+  )
+
+  it('shows the error state with retry when the position request fails, then finds the photo', async () => {
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400, pathById))
+    vi.mocked(photosApi.getPhotoSequencePosition)
+      .mockRejectedValueOnce(new ApiError(500, 'Der Server ist gerade nicht erreichbar.'))
+      .mockResolvedValueOnce({ index: 149 })
+    const user = userEvent.setup()
+
+    renderPage('/projects/1/photos/1150?filter=unrated')
+
+    expect(await screen.findByText('Der Server ist gerade nicht erreichbar.')).toBeInTheDocument()
+    expect(screen.queryByText(/nicht in der aktuellen Auswahl/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ohne Filter öffnen' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /erneut/i }))
+
+    expect(await screen.findByText('150/400')).toBeInTheDocument()
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(2)
   })
 })
 

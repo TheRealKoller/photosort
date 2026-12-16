@@ -471,6 +471,13 @@ class PhotoListOut(BaseModel):
     total: int
 
 
+class PhotoSequencePositionOut(BaseModel):
+    """Die Stelle EINES Fotos in der gefilterten Folge - nur sie, keine Foto- oder Projektdaten.
+    `None`: das Foto gehoert zum Projekt, passt aber nicht zum Filter."""
+
+    index: int | None
+
+
 class AlbumParticipantOut(BaseModel):
     """EIN Teilnehmer der Endauswahl - genau `user_id` und `username`, nie mehr.
 

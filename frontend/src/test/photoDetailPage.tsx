@@ -127,6 +127,7 @@ export function motifSection(): HTMLElement {
  */
 export function resetPhotoDetailMocks(): void {
   vi.mocked(photosApi.listPhotos).mockReset()
+  vi.mocked(photosApi.getPhotoSequencePosition).mockReset()
   vi.mocked(photosApi.fetchPhotoImageBlobUrl).mockReset()
   vi.mocked(photosApi.fetchPhotoImageBlobUrl).mockResolvedValue('blob:fake-url')
   vi.mocked(ratingsApi.setRating).mockReset()

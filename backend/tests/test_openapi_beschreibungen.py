@@ -73,6 +73,10 @@ DOCUMENTED_ROUTES: tuple[tuple[str, str], ...] = (
     # Ruecknahme eine neue Fassung anlegt statt eine zu loeschen.
     ("post", "/feedback/weights"),
     ("post", "/feedback/weights/revert"),
+    # Die Positionsabfrage des Direkteinstiegs. Ihre Beschreibung traegt, worauf sich `index`
+    # bezieht (dieselbe Folge wie der Seitenabruf), was `null` heisst, und dass fehlendes und
+    # projektfremdes Foto dieselbe 404 ergeben.
+    ("get", "/projects/{project_id}/photos/{photo_id}/sequence-position"),
     # specs/features/0374-duplikate-vergleichen.md: der Lesepfad der Vergleichsansicht. Seine
     # Beschreibung traegt die drei Aussagen, die der Antwort selbst nicht anzusehen sind - dass die
     # Gruppe ABGELEITET ist und deshalb keine eigene Id hat (sie ist ueber jedes Mitglied

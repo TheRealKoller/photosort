@@ -10,6 +10,7 @@ import type {
   MotifCorrectionOut,
   MotifKey,
   PhotoListOut,
+  PhotoSequencePositionOut,
   PhotoVariant,
 } from './types'
 
@@ -28,6 +29,25 @@ export function listPhotos(
       ...(params.limit !== undefined ? { limit: params.limit } : {}),
       ...(params.offset !== undefined ? { offset: params.offset } : {}),
       ...(params.cameraId !== undefined ? { camera_id: params.cameraId } : {}),
+      ...(params.personIds ? { person_id: [...params.personIds] } : {}),
+    },
+  })
+}
+
+/**
+ * Die 0-basierte Stelle eines Fotos in der Folge, die `listPhotos` mit denselben Filtern liefert;
+ * `index: null` heißt: im Projekt, aber nicht im Filter. Ein fehlendes oder projektfremdes Foto
+ * ist eine `ApiError` mit Status 404.
+ */
+export function getPhotoSequencePosition(
+  projectId: number,
+  photoId: number,
+  params: Pick<ListPhotosParams, 'ratingStatus' | 'personIds'>,
+): Promise<PhotoSequencePositionOut> {
+  return apiFetch('/projects/{project_id}/photos/{photo_id}/sequence-position', {
+    pathParams: { project_id: projectId, photo_id: photoId },
+    query: {
+      ...(params.ratingStatus !== undefined ? { rating_status: params.ratingStatus } : {}),
       ...(params.personIds ? { person_id: [...params.personIds] } : {}),
     },
   })

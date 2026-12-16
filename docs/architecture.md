@@ -133,6 +133,23 @@ Verarbeitungs-Cache (Thumbnails).
       Ein struktureller Wächter (`photoDetail.structure.test.ts`) hält die drei Einzigkeits-Zusagen
       fest; die drei in jsdom nicht messbaren Geometrie-/CSS-Zusagen belegt
       `e2e/tests/bilddetail-buehne.spec.ts` in beiden Prüfbreiten.
+    - **Der Direkteinstieg** (Lesezeichen, neuer Tab, Neuladen) nutzt dieselbe Folge wie das Grid
+      (derselbe Cache-Eintrag von `usePhotoSequenceQuery`, immer ab Offset 0); eine zweite Folge,
+      die an der Fotostelle beginnt, gibt es nicht. Steht das Foto nicht in den geladenen Seiten,
+      fragt `hooks/usePhotoDirectEntry.ts` seine Stelle über
+      `GET /projects/{id}/photos/{photo_id}/sequence-position` ab und lädt mit `fetchNextPage`
+      nach, bis die Stelle geladen ist — höchstens `ceil(total / PHOTOS_PAGE_SIZE)` Abrufe, streng
+      nacheinander, eine Ref-Sperre gegen eine zweite Schleife. Neben *gefunden* und *suchend*
+      (Ladezustand der Bühne) gibt es zwei Endzustände: *nicht in der Auswahl* (im Projekt, nicht
+      im Filter, oder die Daten haben sich während der Suche geändert — mit „Ohne Filter öffnen"
+      bei aktivem Filter) und *gibt es in diesem Projekt nicht* (404 oder eine Foto-Id, die die
+      strenge Prüfung in `utils/photoId.ts` nicht besteht — dann ohne jede Anfrage). Ein anderer
+      Fehler der Positionsabfrage ist keine Aussage über den Filter und führt in den Fehlerzustand
+      der Bühne; „Erneut versuchen" fragt dann die Position neu ab.
+      **Invariante:** Seitenabruf und Positionsabfrage verwenden dieselbe Filterabfrage
+      (`api/photos/_reads.py::filtered_photos_select`) und dieselbe Sortierung
+      (`PHOTO_SEQUENCE_ORDER = (taken_at, id)`); weichen sie ab, nennt der Zähler eine falsche
+      Stelle und das Blättern springt.
   - die Projektnavigation liegt in der Kopfzeile der `AppShell` statt am Seitenende — neues
     `utils/projectRoutes.ts` als einzige Quelle der Wahrheit für "welcher Pfad hat Projektkontext"
     (speist die `<Route>`-Erzeugung in `App.tsx`, die `projectId`-Ermittlung der Kopfzeile und die
@@ -317,7 +334,10 @@ Verarbeitungs-Cache (Thumbnails).
   - `POST /auth/login`, `get_current_user`-Dependency (Argon2/PyJWT gemäß
     [`decisions/0005-auth-implementation.md`](../specs/decisions/0005-auth-implementation.md)),
     `/projects`- und `/opencloud`-Router sind auth-pflichtig (Router-Level-Dependency).
-  - `GET /projects/{id}/photos` (Listing/Filter/Pagination), `GET /photos/{id}/image`
+  - `GET /projects/{id}/photos` (Listing/Filter/Pagination),
+    `GET /projects/{id}/photos/{photo_id}/sequence-position` (0-basierte Stelle eines Fotos in
+    derselben gefilterten Folge, `null` außerhalb des Filters; fehlendes und projektfremdes Foto
+    ergeben dieselbe 404), `GET /photos/{id}/image`
     (Thumbnail-/Display-Streaming aus dem lokalen Cache), `PUT`/`DELETE /photos/{id}/rating`
     (`api/photos/`, `api/ratings.py`) — auth-pflichtig per Endpoint-Dependency statt
     Router-Level-Dependency, da beide Router mehrere URL-Präfixe bedienen und den `User` ohnehin für

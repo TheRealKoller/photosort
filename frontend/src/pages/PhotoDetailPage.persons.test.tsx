@@ -110,6 +110,7 @@ describe('PhotoDetailPage', () => {
       await screen.findByText('2/2')
       expect(screen.getByText('Erkannt')).toBeInTheDocument()
       expect(photosApi.listPhotos).toHaveBeenCalledTimes(requests)
+      expect(photosApi.getPhotoSequencePosition).not.toHaveBeenCalled()
     })
 
     it('stellt den Personenabschnitt hinter die Urteilsfläche, nicht in den Motivbereich', async () => {

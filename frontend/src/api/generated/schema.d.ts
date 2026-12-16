@@ -1932,6 +1932,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/photos/{photo_id}/sequence-position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Photo Sequence Position
+         * @description Die 0-basierte Stelle eines Fotos in der Folge, die `GET /projects/{project_id}/photos`
+         *     mit denselben Filtern seitenweise liefert; `index = null`, wenn das Foto zum Projekt gehoert,
+         *     aber nicht zum Filter passt. Ein fehlendes und ein projektfremdes Foto ergeben dieselbe 404.
+         */
+        get: operations["photo_sequence_position_projects__project_id__photos__photo_id__sequence_position_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/scan": {
         parameters: {
             query?: never;
@@ -3902,6 +3924,15 @@ export interface components {
             origin: "recognized" | "corrected";
             /** Person Id */
             person_id: number;
+        };
+        /**
+         * PhotoSequencePositionOut
+         * @description Die Stelle EINES Fotos in der gefilterten Folge - nur sie, keine Foto- oder Projektdaten.
+         *     `None`: das Foto gehoert zum Projekt, passt aber nicht zum Filter.
+         */
+        PhotoSequencePositionOut: {
+            /** Index */
+            index: number | null;
         };
         /**
          * ProgressOut
@@ -7068,6 +7099,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DuplicateGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_sequence_position_projects__project_id__photos__photo_id__sequence_position_get: {
+        parameters: {
+            query?: {
+                rating_status?: components["schemas"]["RatingFilter"] | null;
+                person_id?: number[];
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                photo_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoSequencePositionOut"];
                 };
             };
             /** @description Validation Error */
