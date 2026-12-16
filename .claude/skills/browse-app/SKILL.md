@@ -9,7 +9,7 @@ description: Startet die PhotoSort-Anwendung lokal mit synthetischen Demo-Daten,
 
 Ad hoc auf Zuruf, nie automatisch Teil eines anderen Ablaufs. Vier Schritte: **Stack starten → seeden → ansehen/bedienen → aufräumen.**
 
-Vor Schritt 1 gilt der Skill `docker-lokal`: Es gibt genau einen Eingang, `scripts/docker-lokal.sh` im eigenen Arbeitsbaum; jeder Befehl unten läuft aus der Wurzel des Arbeitsbaums über `scripts/docker-lokal.sh -- …`. Ohne eigenen Arbeitsbaum (Haupt-Checkout) endet das mit Exit `30`: anhalten und melden, nicht direkt `docker` aufrufen. Ein eigenes Port-Overlay liegt unter `.docker-lokal/`; aufgeräumt wird mit `scripts/docker-lokal.sh aufraeumen` plus `rm -rf e2e/.auth`.
+Vor Schritt 1 gilt der Skill `docker-lokal`: Es gibt genau einen Eingang, `scripts/docker-lokal.sh` im eigenen Arbeitsbaum; jeder Befehl unten läuft aus der Wurzel des Arbeitsbaums über `scripts/docker-lokal.sh -- …`. Ohne eigenen Arbeitsbaum (Haupt-Checkout) endet das mit Exit `30`: anhalten und melden, nicht direkt `docker` aufrufen. Ein eigenes Port-Overlay liegt unter `.docker-lokal/`; aufgeräumt wird mit `scripts/docker-lokal.sh aufraeumen && rm -rf e2e/.auth` (bei Exit `30` bricht die Kette ab).
 
 ## Was dieser Stack ist — und was er nicht ist
 
@@ -99,12 +99,10 @@ Die Playwright-API ist damit vollständig verfügbar (`page.getByRole(...)`, `fi
 
 ## 4. Aufräumen
 
-```bash
-scripts/docker-lokal.sh aufraeumen
-rm -rf e2e/.auth
+scripts/docker-lokal.sh aufraeumen && rm -rf e2e/.auth
 ```
 
-`aufraeumen` entfernt die eigenen Container, Netze, Volumes und Images des Prüfstacks über den Projekt-Label-Filter; die Ablage unter `.docker-lokal/` bleibt bis auf `cache/` leer. `e2e/.auth/` enthält ein 30 Tage gültiges, nicht widerrufbares Anmelde-Token und wird deshalb nach dem Blick entfernt, nicht liegen gelassen.
+`aufraeumen` entfernt die eigenen Container, Netze, Volumes und Images des Prüfstacks über den Projekt-Label-Filter; die Ablage unter `.docker-lokal/` bleibt bis auf `cache/` leer. Schlägt `aufraeumen` mit Exit `30` fehl (etwa im Haupt-Checkout), bricht die `&&`-Kette ab und `rm -rf e2e/.auth` läuft nicht; zuerst die Ursache klären. `e2e/.auth/` enthält ein 30 Tage gültiges, nicht widerrufbares Anmelde-Token und wird deshalb nach dem Blick entfernt, nicht liegen gelassen.
 
 `e2e/artifacts/` und `e2e/scratch/` sind gitignoriert und dürfen liegen bleiben; sie gehören unter keinen Umständen in einen Commit. Unter `e2e/` darf nie eine Bilddatei versioniert werden.
 

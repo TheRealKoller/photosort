@@ -37,6 +37,9 @@ EXIT_VORBEDINGUNG = 30
 
 SKRIPT_ENV_VARIABLEN = (
     "COMPOSE_PROJECT_NAME",
+    "COMPOSE_PROFILES",
+    "COMPOSE_FILE",
+    "COMPOSE_ENV_FILES",
     "BUILDX_BUILDER",
     "TMPDIR",
     "RUNNER_TEMP",
@@ -45,6 +48,13 @@ SKRIPT_ENV_VARIABLEN = (
     "PLAYWRIGHT_BROWSERS_PATH",
     "CACHE_SCHREIBEN",
     "CACHE_BAKE_SCHREIBEN",
+    "DOCKER_CONTEXT",
+    "DOCKER_HOST",
+    "DOCKER_TLS",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
+    "DOCKER_SSH_COMMAND",
 )
 
 SYSTEM_WERKZEUGE = (
@@ -629,6 +639,46 @@ def test_geerbte_variablen_werden_ueberschrieben(tmp_path: Path) -> None:
     assert env["CACHE_BAKE_SCHREIBEN"] == ""
 
 
+def test_docker_und_compose_steuerumgebung_wird_bereinigt(tmp_path: Path) -> None:
+    spielplatz = baue_spielplatz(tmp_path)
+    geerbt = {
+        "DOCKER_HOST": "tcp://fremder-daemon:2375",
+        "DOCKER_TLS": "1",
+        "DOCKER_TLS_VERIFY": "1",
+        "DOCKER_CERT_PATH": "/tmp/fremde-zertifikate",
+        "DOCKER_CONFIG": "/tmp/fremde-docker-konfiguration",
+        "DOCKER_SSH_COMMAND": "ssh fremder-host",
+        "DOCKER_CONTEXT": "fremder-kontext",
+        "COMPOSE_PROFILES": "nicht-im-pruefstack",
+        "COMPOSE_FILE": "/tmp/fremde-compose.yml",
+        "COMPOSE_ENV_FILES": "/tmp/fremde.env",
+    }
+
+    ergebnis = lauf(spielplatz, "--", "befehl", env_extra=geerbt)
+
+    assert ergebnis.returncode == 0, ergebnis.stderr
+    env = befehl_aufruf(spielplatz)["env"]
+    assert env["DOCKER_CONTEXT"] == "default"
+    for schluessel in (
+        "DOCKER_HOST",
+        "DOCKER_TLS",
+        "DOCKER_TLS_VERIFY",
+        "DOCKER_CERT_PATH",
+        "DOCKER_CONFIG",
+        "DOCKER_SSH_COMMAND",
+        "COMPOSE_PROFILES",
+        "COMPOSE_FILE",
+        "COMPOSE_ENV_FILES",
+    ):
+        assert env[schluessel] is None, f"{schluessel} blieb geerbt: {env[schluessel]!r}"
+
+    ergebnis = lauf(spielplatz, "aufraeumen", env_extra=geerbt)
+    assert ergebnis.returncode == 0, ergebnis.stderr
+    for eintrag in aufrufe(spielplatz, "docker"):
+        assert eintrag["env"]["DOCKER_CONTEXT"] == "default"
+        assert eintrag["env"]["DOCKER_HOST"] is None
+
+
 def test_aufruf_aus_einem_unterverzeichnis_behaelt_arbeitsverzeichnis_und_arbeitsbaum(
     tmp_path: Path,
 ) -> None:
@@ -756,8 +806,8 @@ def test_aufraeumen_entfernt_genau_die_eigenen_ids(tmp_path: Path) -> None:
         if argv[:1] == ["rm"] or argv[:2] in (["network", "rm"], ["volume", "rm"], ["image", "rm"])
     ]
     assert entfernt == [
-        ["rm", "-f", "container-1"],
-        ["rm", "-f", "container-2"],
+        ["rm", "-fv", "container-1"],
+        ["rm", "-fv", "container-2"],
         ["network", "rm", "netz-1"],
         ["volume", "rm", "volume-1"],
         ["image", "rm", "-f", "image-1"],
@@ -770,10 +820,41 @@ def test_aufraeumen_entfernt_genau_die_eigenen_ids(tmp_path: Path) -> None:
         assert "photosort" not in " ".join(argv)
 
 
+def _zerlege_docker_run(
+    argv: list[str],
+) -> tuple[list[str], list[str], str, list[str]]:
+    """Teilt `docker run …` in Mounts, Labels, Netzmodus und Rest ab dem Image."""
+    assert argv[:1] == ["run"], argv
+    mounts: list[str] = []
+    labels: list[str] = []
+    netz: list[str] = []
+    stelle = 1
+    while stelle < len(argv):
+        arg = argv[stelle]
+        if arg == "--rm":
+            stelle += 1
+            continue
+        if arg in ("--label", "-v", "--volume", "--network", "--net"):
+            wert = argv[stelle + 1]
+            if arg == "--label":
+                labels.append(wert)
+            elif arg in ("-v", "--volume"):
+                mounts.append(wert)
+            else:
+                netz.append(wert)
+            stelle += 2
+            continue
+        break
+    assert stelle < len(argv), argv
+    return mounts, labels, netz[0] if netz else "", argv[stelle:]
+
+
 def test_aufraeumen_startet_den_wegwerfcontainer_fuer_root_reste(tmp_path: Path) -> None:
     spielplatz = baue_spielplatz(tmp_path)
     (spielplatz.lokal / "tmp").mkdir(parents=True)
     (spielplatz.lokal / "tmp" / "rest").write_text("x", encoding="utf-8")
+    (spielplatz.lokal / "sicherungen").mkdir(parents=True)
+    (spielplatz.lokal / "sicherungen" / "rest").write_text("x", encoding="utf-8")
     (spielplatz.lokal / "cache" / "npm").mkdir(parents=True)
     (spielplatz.lokal / "cache" / "npm" / "bleibt").write_text("x", encoding="utf-8")
 
@@ -787,34 +868,67 @@ def test_aufraeumen_startet_den_wegwerfcontainer_fuer_root_reste(tmp_path: Path)
     assert "--rm" in argv
     assert "--privileged" not in argv
     assert "--security-opt" not in argv
-    netz_stellen = [stelle for stelle, arg in enumerate(argv) if arg in ("--network", "--net")]
-    assert len(netz_stellen) == 1 and argv[netz_stellen[0] + 1] == "none", argv
     assert not any(arg in ("-e", "--env", "--env-file") for arg in argv)
     assert "docker.sock" not in " ".join(argv)
-    label_stellen = [stelle for stelle, arg in enumerate(argv) if arg == "--label"]
-    assert len(label_stellen) == 1, argv
-    assert argv[label_stellen[0] + 1] == (
+    mounts, labels, netz, rest = _zerlege_docker_run(argv)
+    assert netz == "none"
+    assert labels == [
         f"com.docker.compose.project=photosort-wt-{_slug_aus_name(spielplatz.arbeit.name)}"
-    )
-    mount_stellen = [stelle for stelle, arg in enumerate(argv) if arg in ("-v", "--volume")]
-    assert len(mount_stellen) == 1, argv
-    mount = argv[mount_stellen[0] + 1]
-    quelle, ziel, modus = mount.split(":")
-    assert Path(quelle) == spielplatz.lokal
-    assert Path(quelle) != spielplatz.arbeit
-    assert Path(quelle) != Path("/")
-    assert ziel.startswith("/")
-    assert modus == "Z"
-    image_stelle = max(label_stellen[0], mount_stellen[0]) + 2
-    assert argv[image_stelle] == "postgres:18-alpine", argv
-    befehl = argv[image_stelle + 1 :]
+    ]
+    assert rest[0] == "postgres:18-alpine", argv
+    befehl = rest[1:]
     assert befehl[:2] == ["sh", "-c"], befehl
     skript = befehl[2]
     assert "find" in skript
     assert "rm -rf" in skript
     assert "-L" not in skript.split() and "-follow" not in skript.split()
-    assert "cache" in skript
+
+    quellen: set[Path] = set()
+    ziele: list[str] = []
+    for mount in mounts:
+        quelle, ziel, modus = mount.split(":")
+        quelle_pfad = Path(quelle)
+        assert quelle_pfad.parent == spielplatz.lokal
+        assert quelle_pfad != spielplatz.lokal
+        assert quelle_pfad.name != "cache"
+        assert ziel.startswith("/aufraeumen-")
+        assert modus == "Z"
+        quellen.add(quelle_pfad)
+        ziele.append(ziel)
+    assert quellen == {spielplatz.lokal / "tmp", spielplatz.lokal / "sicherungen"}
+    assert len(set(ziele)) == len(ziele) == 2
+    assert befehl[3] == "sh"
+    assert sorted(befehl[4:]) == sorted(ziele)
+    assert not (spielplatz.lokal / "tmp").exists()
+    assert not (spielplatz.lokal / "sicherungen").exists()
+    assert (spielplatz.lokal / "cache" / "npm" / "bleibt").is_file()
     _keine_verbotenen_docker_befehle(spielplatz)
+
+
+def test_aufraeumen_mit_nur_cache_startet_keinen_container(tmp_path: Path) -> None:
+    spielplatz = baue_spielplatz(tmp_path)
+    (spielplatz.lokal / "cache" / "npm").mkdir(parents=True)
+
+    ergebnis = lauf(spielplatz, "aufraeumen")
+
+    assert ergebnis.returncode == 0, ergebnis.stderr
+    assert not [argv for argv in _docker(spielplatz) if argv[:1] == ["run"]]
+    assert (spielplatz.lokal / "cache" / "npm").is_dir()
+
+
+def test_aufraeumen_mountet_keinen_symlink_eintrag(tmp_path: Path) -> None:
+    spielplatz = baue_spielplatz(tmp_path)
+    aussen = spielplatz.wurzel / "aussen"
+    aussen.mkdir()
+    (spielplatz.lokal).mkdir()
+    (spielplatz.lokal / "link").symlink_to(aussen, target_is_directory=True)
+
+    ergebnis = lauf(spielplatz, "aufraeumen")
+
+    assert ergebnis.returncode == 0, ergebnis.stderr
+    assert not [argv for argv in _docker(spielplatz) if argv[:1] == ["run"]]
+    assert not (spielplatz.lokal / "link").exists()
+    assert aussen.is_dir()
 
 
 def test_aufraeumen_ohne_docker_lokal_startet_keinen_container(tmp_path: Path) -> None:
@@ -906,7 +1020,9 @@ def test_skill_enthaelt_die_verbindlichen_leitplanken_und_die_uebersetzungstabel
         "docker compose cp",
         "`-q`",
         "`--no-interpolate`",
-        "label=disable",
+        "--format json",
+        "jq",
+        "DOCKER_CONTEXT=default",
         "--privileged",
         "setenforce",
         "semanage permissive",
@@ -946,8 +1062,7 @@ def test_browse_app_verweist_vor_schritt_eins_auf_docker_lokal() -> None:
     browse = _lies(BROWSE_APP_PFAD)
     assert browse.index("docker-lokal") < browse.index("## 1. Stack starten")
     assert "scripts/docker-lokal.sh --" in browse
-    assert "scripts/docker-lokal.sh aufraeumen" in browse
-    assert "rm -rf e2e/.auth" in browse
+    assert "scripts/docker-lokal.sh aufraeumen && rm -rf e2e/.auth" in browse
     assert ".docker-lokal" in browse
     for zeile in browse.splitlines():
         gestrichen = zeile.strip()

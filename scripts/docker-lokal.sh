@@ -20,6 +20,14 @@ readonly EXIT_VORBEDINGUNG=30
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT
 
+# Immer den lokalen Standard-Daemon ansprechen und keine fremden Compose-Dateien, Env-Dateien
+# oder Profile erben (COMPOSE_PROFILES koennte den Profilstapel ausserhalb des Arbeitsbaums
+# aktivieren).
+unset DOCKER_HOST DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONTEXT DOCKER_CONFIG \
+    DOCKER_SSH_COMMAND
+unset COMPOSE_PROFILES COMPOSE_FILE COMPOSE_ENV_FILES
+export DOCKER_CONTEXT=default
+
 abbruch() {
     printf 'docker-lokal: %s\n' "$1" >&2
     exit "$EXIT_VORBEDINGUNG"
@@ -144,7 +152,7 @@ if [[ "$modus" == "aufraeumen" ]]; then
     ids="$(docker ps -aq --filter "$filter")"
     while IFS= read -r id; do
         [[ -n "$id" ]] || continue
-        docker rm -f "$id" >/dev/null
+        docker rm -fv "$id" >/dev/null
     done <<<"$ids"
 
     ids="$(docker network ls -q --filter "$filter")"
@@ -167,40 +175,68 @@ if [[ "$modus" == "aufraeumen" ]]; then
 
     lokal="$toplevel/.docker-lokal"
     if [[ -d "$lokal" ]]; then
-        compose_datei="$toplevel/docker-compose.yml"
-        if [[ ! -f "$compose_datei" ]]; then
-            printf 'docker-lokal: %s fehlt; der Aufraeumcontainer braucht services.postgres.image.\n' "$compose_datei" >&2
-            exit 1
-        fi
-        postgres_image="$(
-            awk '
-                /^services:[[:space:]]*$/ { in_services = 1; next }
-                in_services && /^[^[:space:]#]/ { in_services = 0; in_postgres = 0 }
-                in_services && /^  postgres:[[:space:]]*$/ { in_postgres = 1; next }
-                in_postgres && /^  [^[:space:]#]/ { in_postgres = 0 }
-                in_postgres && /^    image:[[:space:]]*/ {
-                    wert = $0
-                    sub(/^    image:[[:space:]]*/, "", wert)
-                    sub(/[[:space:]]+#.*$/, "", wert)
-                    sub(/[[:space:]]+$/, "", wert)
-                    if (wert ~ /^".*"$/) {
-                        wert = substr(wert, 2, length(wert) - 2)
+        # Alles ausser cache/ einzeln einbinden: :Z trifft nur die betroffenen Eintraege,
+        # nie cache/ und nie die Wurzel von .docker-lokal.
+        shopt -s dotglob nullglob
+        eintraege=("$lokal"/*)
+        shopt -u dotglob nullglob
+        mount_argumente=()
+        container_ziele=()
+        host_entfernen=()
+        nummer=0
+        for eintrag in "${eintraege[@]}"; do
+            [[ "${eintrag##*/}" == "cache" ]] && continue
+            host_entfernen+=("$eintrag")
+            [[ -L "$eintrag" ]] && continue
+            if [[ -d "$eintrag" ]]; then
+                ziel="/aufraeumen-$nummer"
+                mount_argumente+=(-v "$eintrag:$ziel:Z")
+                container_ziele+=("$ziel")
+                nummer=$((nummer + 1))
+            fi
+        done
+
+        if (( ${#container_ziele[@]} > 0 )); then
+            compose_datei="$toplevel/docker-compose.yml"
+            if [[ ! -f "$compose_datei" ]]; then
+                printf 'docker-lokal: %s fehlt; der Aufraeumcontainer braucht services.postgres.image.\n' "$compose_datei" >&2
+                exit 1
+            fi
+            postgres_image="$(
+                awk '
+                    /^services:[[:space:]]*$/ { in_services = 1; next }
+                    in_services && /^[^[:space:]#]/ { in_services = 0; in_postgres = 0 }
+                    in_services && /^  postgres:[[:space:]]*$/ { in_postgres = 1; next }
+                    in_postgres && /^  [^[:space:]#]/ { in_postgres = 0 }
+                    in_postgres && /^    image:[[:space:]]*/ {
+                        wert = $0
+                        sub(/^    image:[[:space:]]*/, "", wert)
+                        sub(/[[:space:]]+#.*$/, "", wert)
+                        sub(/[[:space:]]+$/, "", wert)
+                        if (wert ~ /^".*"$/) {
+                            wert = substr(wert, 2, length(wert) - 2)
+                        }
+                        print wert
+                        exit
                     }
-                    print wert
-                    exit
-                }
-            ' "$compose_datei"
-        )"
-        if [[ -z "$postgres_image" ]]; then
-            printf 'docker-lokal: services.postgres.image liess sich aus %s nicht lesen.\n' "$compose_datei" >&2
-            exit 1
+                ' "$compose_datei"
+            )"
+            if [[ -z "$postgres_image" ]]; then
+                printf 'docker-lokal: services.postgres.image liess sich aus %s nicht lesen.\n' "$compose_datei" >&2
+                exit 1
+            fi
+            docker run --rm \
+                --network none \
+                --label "com.docker.compose.project=$project" \
+                "${mount_argumente[@]}" \
+                "$postgres_image" \
+                sh -c 'for d in "$@"; do find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; done' \
+                sh "${container_ziele[@]}" >/dev/null
         fi
-        docker run --rm \
-            --network none \
-            --label "com.docker.compose.project=$project" \
-            -v "$lokal:/aufraeumen:Z" \
-            "$postgres_image" \
-            sh -c 'find /aufraeumen -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +' >/dev/null
+
+        if (( ${#host_entfernen[@]} > 0 )); then
+            rm -rf -- "${host_entfernen[@]}"
+        fi
     fi
     exit 0
 fi
