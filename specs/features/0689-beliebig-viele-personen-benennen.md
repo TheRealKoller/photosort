@@ -1,6 +1,6 @@
 # 0689 - Gesichtserkennung: weitere Personen benennen
 
-**Status:** Accepted
+**Status:** Implemented ([PR #695](https://github.com/TheRealKoller/photosort/pull/695))
 **Erstellt:** 2026-12-16
 **Bezug:** [Issue #689](https://github.com/TheRealKoller/photosort/issues/689), ADR [`0161`](../decisions/0161-beliebig-viele-personen-markierung-im-album.md), Vorgänger [Spec 0292](./0292-personen-erkennen.md), [Spec 0548](./0548-auswahlvorschlag-personen.md), [Spec 0551](./0551-personenuebersicht-je-projekt.md)
 
