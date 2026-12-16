@@ -1,6 +1,6 @@
 # 0614 - Fotodetailseite per Direktlink jenseits der ersten 60 Fotos
 
-**Status:** Accepted
+**Status:** Implemented ([PR #693](https://github.com/TheRealKoller/photosort/pull/693))
 **Erstellt:** 2026-12-16
 **Bezug:** [Issue #614](https://github.com/TheRealKoller/photosort/issues/614)
 
