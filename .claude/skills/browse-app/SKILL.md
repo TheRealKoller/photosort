@@ -9,6 +9,8 @@ description: Startet die PhotoSort-Anwendung lokal mit synthetischen Demo-Daten,
 
 Ad hoc auf Zuruf, nie automatisch Teil eines anderen Ablaufs. Vier Schritte: **Stack starten → seeden → ansehen/bedienen → aufräumen.**
 
+Vor Schritt 1 gilt der Skill `docker-lokal`: Es gibt genau einen Eingang, `scripts/docker-lokal.sh` im eigenen Arbeitsbaum; jeder Befehl unten läuft aus der Wurzel des Arbeitsbaums über `scripts/docker-lokal.sh -- …`. Ohne eigenen Arbeitsbaum (Haupt-Checkout) endet das mit Exit `30`: anhalten und melden, nicht direkt `docker` aufrufen. Ein eigenes Port-Overlay liegt unter `.docker-lokal/`; aufgeräumt wird mit `scripts/docker-lokal.sh aufraeumen` plus `rm -rf e2e/.auth`.
+
 ## Was dieser Stack ist — und was er nicht ist
 
 Der Prüfstack besteht aus `postgres`, `redis`, `backend` und `frontend`. **Kein OpenCloud, kein Worker.** Alle Zustände kommen aus einem deterministischen Seeder, der die Datenbank und den Thumbnail-Cache direkt füllt; die Bilder sind synthetisch erzeugt.
@@ -22,21 +24,21 @@ Daraus folgt für die Deutung dessen, was zu sehen ist:
 ## 1. Stack starten
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+scripts/docker-lokal.sh -- docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
 ```
 
-Erreichbar unter `http://localhost:8080`, **nur lokal** gebunden; die API liegt auf demselben Port unter `/api` (der Backend-Container veröffentlicht keinen eigenen Port). Ist der Port durch einen bereits laufenden PhotoSort-Stack belegt, ist das kein Grund, den anderen Stack abzuschießen — stattdessen ein eigenes, temporäres Overlay schreiben, das dem `frontend` einen anderen Host-Port gibt (`ports: !override`, wieder auf `127.0.0.1`); die API zieht über `/api` automatisch mit. Der abweichende Ort wird den Werkzeugen dann über `PHOTOSORT_E2E_BASE_URL=http://localhost:<port>` mitgegeben.
+Erreichbar unter `http://localhost:8080`, **nur lokal** gebunden; die API liegt auf demselben Port unter `/api` (der Backend-Container veröffentlicht keinen eigenen Port). Ist der Port durch einen bereits laufenden PhotoSort-Stack belegt, ist das kein Grund, den anderen Stack abzuschießen — stattdessen ein eigenes, temporäres Overlay unter `.docker-lokal/` schreiben, das dem `frontend` einen anderen Host-Port gibt (`ports: !override`, wieder auf `127.0.0.1`); die API zieht über `/api` automatisch mit. Der abweichende Ort wird den Werkzeugen dann über `PHOTOSORT_E2E_BASE_URL=http://localhost:<port>` mitgegeben.
 
 Warten, bis das Backend hinter dem Frontend antwortet (Antwort `{"status":"ok"}`, nicht die HTML-Seite):
 
 ```bash
-curl -fsS http://localhost:8080/api/health
+scripts/docker-lokal.sh -- curl -fsS http://localhost:8080/api/health
 ```
 
 ## 2. Demo-Daten seeden
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T \
+scripts/docker-lokal.sh -- docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T \
   -e PHOTOSORT_DEMO_STATE_CONFIRM=yes-wipe-and-seed-demo-data \
   backend python -m photosort.demo_state
 ```
@@ -62,10 +64,10 @@ Danach existieren sieben Projekte, jedes für einen anderen Zweck:
 **Einmal hinsehen** — Screenshot je Viewport (`mobile` 360 × 740, `desktop` 1280 × 800) plus Protokoll:
 
 ```bash
-cd e2e && npm ci     # nur beim ersten Mal
-npx playwright install chromium   # nur beim ersten Mal, OHNE --with-deps
-npm run shot -- /projects/2/photos
-npm run shot -- /projects/2/photos mobile
+scripts/docker-lokal.sh -- bash -euo pipefail -c 'cd e2e && npm ci'     # nur beim ersten Mal
+scripts/docker-lokal.sh -- bash -euo pipefail -c 'cd e2e && npx playwright install chromium'   # nur beim ersten Mal, OHNE --with-deps
+scripts/docker-lokal.sh -- bash -euo pipefail -c 'cd e2e && npm run shot -- /projects/2/photos'
+scripts/docker-lokal.sh -- bash -euo pipefail -c 'cd e2e && npm run shot -- /projects/2/photos mobile'
 ```
 
 Die PNG-Dateien landen unter `e2e/artifacts/` und werden anschließend **gelesen** — ein Screenshot, den niemand ansieht, ist keine Prüfung. Daneben liegt je eine `.log.txt` mit Konsolenmeldungen, unbehandelten Seitenfehlern und Netzwerkaufrufen ab Status 400. Diese Mitschrift passiert immer, ohne Zutun des Aufrufers; sie gehört mit in die Beurteilung, auch wenn das Bild unauffällig aussieht.
@@ -86,7 +88,7 @@ export default run
 ```
 
 ```bash
-npm run drive -- scratch/popover.ts mobile
+scripts/docker-lokal.sh -- bash -euo pipefail -c 'cd e2e && npm run drive -- scratch/popover.ts mobile'
 ```
 
 Die Playwright-API ist damit vollständig verfügbar (`page.getByRole(...)`, `fill`, `click`, `keyboard`, `evaluate` für Messungen im DOM). Lokalisiert wird über Rollen, `aria-*` und die etablierten `data-*`-Attribute, nie über CSS-Klassennamen.
@@ -98,11 +100,11 @@ Die Playwright-API ist damit vollständig verfügbar (`page.getByRole(...)`, `fi
 ## 4. Aufräumen
 
 ```bash
-cd .. && docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v
+scripts/docker-lokal.sh aufraeumen
 rm -rf e2e/.auth
 ```
 
-`down -v` entfernt auch die Volumes des Prüfstacks — sie enthalten nur Demo-Daten. `e2e/.auth/` enthält ein 30 Tage gültiges, nicht widerrufbares Anmelde-Token und wird deshalb nach dem Blick entfernt, nicht liegen gelassen.
+`aufraeumen` entfernt die eigenen Container, Netze, Volumes und Images des Prüfstacks über den Projekt-Label-Filter; die Ablage unter `.docker-lokal/` bleibt bis auf `cache/` leer. `e2e/.auth/` enthält ein 30 Tage gültiges, nicht widerrufbares Anmelde-Token und wird deshalb nach dem Blick entfernt, nicht liegen gelassen.
 
 `e2e/artifacts/` und `e2e/scratch/` sind gitignoriert und dürfen liegen bleiben; sie gehören unter keinen Umständen in einen Commit. Unter `e2e/` darf nie eine Bilddatei versioniert werden.
 

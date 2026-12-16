@@ -787,7 +787,8 @@ def test_aufraeumen_startet_den_wegwerfcontainer_fuer_root_reste(tmp_path: Path)
     assert "--rm" in argv
     assert "--privileged" not in argv
     assert "--security-opt" not in argv
-    assert not any(arg in ("--network", "--net") for arg in argv)
+    netz_stellen = [stelle for stelle, arg in enumerate(argv) if arg in ("--network", "--net")]
+    assert len(netz_stellen) == 1 and argv[netz_stellen[0] + 1] == "none", argv
     assert not any(arg in ("-e", "--env", "--env-file") for arg in argv)
     assert "docker.sock" not in " ".join(argv)
     label_stellen = [stelle for stelle, arg in enumerate(argv) if arg == "--label"]
@@ -834,3 +835,173 @@ def test_aufraeumen_prueft_die_selinux_vorbedingung(tmp_path: Path) -> None:
     assert "docs/setup.md" in ergebnis.stderr
     keine_aufrufe(spielplatz, "docker")
     assert not spielplatz.lokal.exists()
+
+
+SKILL_PFAD = ".claude/skills/docker-lokal/SKILL.md"
+BROWSE_APP_PFAD = ".claude/skills/browse-app/SKILL.md"
+DEVELOPER_PFAD = ".claude/agents/developer.md"
+GITHUB_ACCESS_PFAD = ".claude/skills/github-access/SKILL.md"
+STUFEN_TEST_PFAD = "scripts/tests/test_github_zugriff_an_einer_stelle.py"
+
+
+def _lies(relativer_pfad: str) -> str:
+    return (REPO_WURZEL / relativer_pfad).read_text(encoding="utf-8")
+
+
+def _abschnitt(text: str, beginn: str, ende: str) -> str:
+    assert beginn in text, f"Abschnitt fehlt: {beginn!r}"
+    start = text.index(beginn)
+    stopp = text.find(ende, start + len(beginn))
+    assert stopp != -1, f"Abschnittsende fehlt: {ende!r}"
+    return text[start:stopp]
+
+
+def test_skript_liegt_und_ist_ausfuehrbar() -> None:
+    assert SKRIPT.is_file()
+    assert os.access(SKRIPT, os.X_OK), f"{SKRIPT} ist nicht ausfuehrbar"
+
+
+def test_gitignore_und_prettierignore_fuehren_docker_lokal() -> None:
+    for pfad in (".gitignore", ".prettierignore"):
+        eintraege = [zeile.strip() for zeile in _lies(pfad).splitlines()]
+        assert ".docker-lokal/" in eintraege, f".docker-lokal/ fehlt in {pfad}"
+
+
+def test_skill_traegt_einstufung_und_gequotete_beschreibung() -> None:
+    skill = _lies(SKILL_PFAD)
+    assert skill.startswith("---\n"), "Frontmatter fehlt"
+    kopf = skill.split("---", 2)[1]
+    assert "name: docker-lokal" in kopf.splitlines()
+    beschreibungen = [zeile for zeile in kopf.splitlines() if zeile.startswith("description:")]
+    assert len(beschreibungen) == 1
+    assert beschreibungen[0].startswith('description: "')
+    assert beschreibungen[0].endswith('"')
+    stufen = [
+        zeile for zeile in skill.splitlines() if zeile.startswith("**GitHub-Erlaubnisstufe:**")
+    ]
+    assert len(stufen) == 1
+    assert stufen[0].startswith("**GitHub-Erlaubnisstufe:** keins")
+
+    stufen_test = _lies(STUFEN_TEST_PFAD)
+    assert f'"{SKILL_PFAD}": "keins"' in stufen_test
+    stufen_tabelle = [
+        zeile
+        for zeile in _lies(GITHUB_ACCESS_PFAD).splitlines()
+        if zeile.startswith("| kein GitHub-Zugriff |")
+    ]
+    assert len(stufen_tabelle) == 1
+    assert "docker-lokal" in stufen_tabelle[0]
+
+
+def test_skill_enthaelt_die_verbindlichen_leitplanken_und_die_uebersetzungstabelle() -> None:
+    skill = _lies(SKILL_PFAD)
+    for token in (
+        "scripts/docker-lokal.sh",
+        "aufraeumen",
+        "Exit `30`",
+        "com.docker.compose.project",
+        "--filter label=com.docker.compose.project=",
+        ":Z",
+        ":z",
+        "docker compose cp",
+        "`-q`",
+        "`--no-interpolate`",
+        "label=disable",
+        "--privileged",
+        "setenforce",
+        "semanage permissive",
+        "prune",
+        "buildx create|use|rm|prune",
+        "context use",
+        "nicht-im-pruefstack",
+        "`uses:`",
+        "bake-action",
+        "ci-cache",
+        "`$GITHUB_ENV`",
+        "working-directory",
+        "`${{ … }}`",
+        "`$TMPDIR/…`",
+        "--with-deps",
+        "`env -u COMPOSE_PROJECT_NAME`",
+        "scripts/docker-lokal.sh -- bash -euo pipefail -c",
+        "`set -x`",
+        "`docker inspect`",
+        "`docker compose logs`",
+        "`docker compose exec`",
+        "scripts/docker-lokal.sh aufraeumen",
+    ):
+        assert token in skill, f"{token!r} fehlt in {SKILL_PFAD}"
+
+
+def test_claude_md_nennt_die_konvention_lokale_docker_laeufe() -> None:
+    konventionen = _abschnitt(
+        _lies("CLAUDE.md"), "## Konventionen", "## Werkzeugwahl bei Dateiarbeit"
+    )
+    assert "Lokale Docker-Läufe" in konventionen
+    assert "docker-lokal" in konventionen
+    assert "ohne eigenen Arbeitsbaum kein Docker-Aufruf" in konventionen
+
+
+def test_browse_app_verweist_vor_schritt_eins_auf_docker_lokal() -> None:
+    browse = _lies(BROWSE_APP_PFAD)
+    assert browse.index("docker-lokal") < browse.index("## 1. Stack starten")
+    assert "scripts/docker-lokal.sh --" in browse
+    assert "scripts/docker-lokal.sh aufraeumen" in browse
+    assert "rm -rf e2e/.auth" in browse
+    assert ".docker-lokal" in browse
+    for zeile in browse.splitlines():
+        gestrichen = zeile.strip()
+        assert not gestrichen.startswith(("docker ", "npm ", "npx ")), (
+            f"ungefuehrter Befehl in {BROWSE_APP_PFAD}: {gestrichen!r}"
+        )
+
+
+def test_developer_verweist_funktional_auf_docker_lokal() -> None:
+    developer = _lies(DEVELOPER_PFAD)
+    schritt4 = _abschnitt(
+        developer, "## Schritt 4: Abschließender Qualitätscheck", "## Abschlussbericht"
+    )
+    assert "docker-lokal" in schritt4
+    assert "scripts/docker-lokal.sh" in schritt4
+    ci_folge = _abschnitt(
+        developer,
+        "## Folgeauftrag: CI-Fehlschlag beheben",
+        "## Folgeauftrag: Abgleich mit `main`",
+    )
+    assert "docker-lokal" in ci_folge
+
+
+def test_setup_doku_beschreibt_modul_pruefung_und_rueckweg() -> None:
+    setup = _lies("docs/setup.md")
+    for token in (
+        "photosort-docker-nnp",
+        "(allow unconfined_t container_runtime_t (process2 (nnp_transition)))",
+        "sudo semodule -i",
+        "sudo semodule -r photosort-docker-nnp",
+        "selinux_check_access",
+        "unconfined_u:unconfined_r:unconfined_t:s0",
+        "unconfined_u:unconfined_r:container_runtime_t:s0",
+        "getenforce",
+        "semanage permissive -l",
+        ".docker-lokal/sicherungen",
+        "Wegwerf",
+    ):
+        assert token in setup, f"{token!r} fehlt in docs/setup.md"
+    pruefstack = setup[setup.index("## Prüfstack und browsergestützte Oberflächenprüfung") :]
+    assert "docker-lokal" in pruefstack
+    assert "scripts/docker-lokal.sh" in pruefstack
+
+
+def test_skript_verwendet_keine_verbotenen_mittel() -> None:
+    skript = _lies("scripts/docker-lokal.sh")
+    for verboten in (
+        "--privileged",
+        "label=disable",
+        "setenforce",
+        "semanage permissive",
+        "prune",
+        "buildx",
+        "context use",
+        "docker compose",
+    ):
+        assert verboten not in skript, f"{verboten!r} darf nicht im Skript stehen"

@@ -196,6 +196,7 @@ if [[ "$modus" == "aufraeumen" ]]; then
             exit 1
         fi
         docker run --rm \
+            --network none \
             --label "com.docker.compose.project=$project" \
             -v "$lokal:/aufraeumen:Z" \
             "$postgres_image" \

@@ -145,3 +145,7 @@ docker-compose.override.yml
 # Lint-Hygiene, KEINE Review-Ausnahme: Die Datei ist nicht gitignoriert, ihr Diff ist Teil der
 # Vertragspruefung. Nachfuehren mit `npm --prefix frontend run api:generate`.
 frontend/src/api/generated/
+
+# Gespiegelt aus der Wurzel-.gitignore: Ablage und Caches lokaler Docker-Laeufe; Prettier haette
+# fuer dort moegliche JSON- und Konfigurationsdateien Parser und wuerde sie umschreiben.
+.docker-lokal/

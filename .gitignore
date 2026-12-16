@@ -50,6 +50,9 @@ example-pictures/
 # Docker / data volumes
 photo-cache/
 
+# Lokale Agenten-Docker-Laeufe: Ablage, Caches und Root-Reste des eigenen Arbeitsbaums.
+.docker-lokal/
+
 # Geladene Modelldateien (Manifest backend/src/photosort/model_assets.py): nicht eingecheckt, per
 # backend/scripts/fetch_model_assets.py geladen und SHA256-geprueft. Nur diese Dateien - alle
 # anderen Modell-Assets (*.tflite/*.hdf5/*.task, label_embedder_tokenizer.json) bleiben
