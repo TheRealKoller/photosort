@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi import Path as PathParam
 from pydantic import Field
 from sqlalchemy import and_, exists, func, or_, select
@@ -21,6 +21,7 @@ from photosort.api.photos._conversion import (
     NO_PLACE,
     AlbumDraftOut,
     PhotoListOut,
+    PhotoSequencePositionOut,
     RatingFilter,
     to_photo_out,
 )
@@ -36,6 +37,7 @@ from photosort.api.photos._reads import (
     get_project_or_404,
     latest_successful_criterion_scoring_run_id,
     partition_sizes,
+    photo_sequence_index,
     photos_by_id,
     place_in_events,
     ranking_by_photo_id,
@@ -308,3 +310,38 @@ async def list_photos(
         for photo_id in ids
     ]
     return PhotoListOut(items=items, total=total)
+
+
+@router.get(
+    "/projects/{project_id}/photos/{photo_id}/sequence-position",
+    response_model=PhotoSequencePositionOut,
+)
+async def photo_sequence_position(
+    project_id: Annotated[int, PathParam(ge=1, le=MAX_QUERY_POSITION)],
+    photo_id: Annotated[int, PathParam(ge=1, le=MAX_QUERY_POSITION)],
+    rating_status: RatingFilter | None = None,
+    person_id: list[Annotated[int, Field(ge=1, le=MAX_QUERY_POSITION)]] = Query(
+        default_factory=list, max_length=2
+    ),
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> PhotoSequencePositionOut:
+    """Die 0-basierte Stelle eines Fotos in der Folge, die `GET /projects/{project_id}/photos`
+    mit denselben Filtern seitenweise liefert; `index = null`, wenn das Foto zum Projekt gehoert,
+    aber nicht zum Filter passt. Ein fehlendes und ein projektfremdes Foto ergeben dieselbe 404.
+    """
+    await get_project_or_404(project_id, session)
+    # SICHERHEIT (Projektgrenze): Id und Projekt in DERSELBEN Anweisung. Eine vorgeschaltete
+    # Aufloesung nur ueber die Id unterschiede fremde von fehlenden Fotos und erlaubte, Ids
+    # anderer Projekte aufzuzaehlen.
+    belongs = (
+        await session.execute(
+            select(Photo.id).where(Photo.id == photo_id, Photo.project_id == project_id)
+        )
+    ).scalar_one_or_none()
+    if belongs is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Foto nicht gefunden.")
+    index = await photo_sequence_index(
+        session, project_id, current_user.id, rating_status, photo_id, sorted(set(person_id))
+    )
+    return PhotoSequencePositionOut(index=index)

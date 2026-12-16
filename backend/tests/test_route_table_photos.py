@@ -1,7 +1,7 @@
 """Die Routentabelle der Aufnahmen-Ansicht, eingefroren (Spec 0647, Zusicherungen S1-S3).
 
 Die Aufteilung der Endpunkt-Sammlung in ein Paket darf die HTTP-Schnittstelle nicht verschieben:
-dieselben zwoelf Operationen, gleiche Methode, gleicher Pfad, gleicher Erfolgs-Statuscode, gleiches
+dieselben dreizehn Operationen, gleiche Methode, gleicher Pfad, gleicher Erfolgs-Statuscode, gleiches
 Antwortschema und dieselbe Reihenfolge. Die Reihenfolge ist Teil der Zusage, nicht Kosmetik: eine
 statische Route hinter `…/{project_id}/…` faengt sonst den falschen Handler, und die Antwort sieht
 plausibel aus.
@@ -26,13 +26,19 @@ from tests.import_closure import package_files
 
 _PHOTOS_TAG = "photos"
 
-# Die zwoelf Operationen in Registrierungsreihenfolge, je `(Methode, Pfad, Erfolgs-Statuscode,
+# Die dreizehn Operationen in Registrierungsreihenfolge, je `(Methode, Pfad, Erfolgs-Statuscode,
 # Schemaname unqualifiziert)`. `None` steht fuer eine Antwort ohne Antwortschema (`FileResponse`,
 # `204`). Ein Eintrag, der aus der Anwendung heraus waechst, prueft nur noch sich selbst - die
 # Liste ist Gegenstand der Zusage.
 _ROUTES: tuple[tuple[str, str, str, str | None], ...] = (
     ("get", "/projects/{project_id}/album-draft", "200", "AlbumDraftOut"),
     ("get", "/projects/{project_id}/photos", "200", "PhotoListOut"),
+    (
+        "get",
+        "/projects/{project_id}/photos/{photo_id}/sequence-position",
+        "200",
+        "PhotoSequencePositionOut",
+    ),
     ("get", "/projects/{project_id}/album-selection", "200", "AlbumSelectionOut"),
     ("get", "/projects/{project_id}/duplicate-groups", "200", "DuplicateGroupIndexOut"),
     ("get", "/projects/{project_id}/duplicate-groups/{photo_id}", "200", "DuplicateGroupOut"),
@@ -125,11 +131,11 @@ def _router_calls() -> tuple[list[Path], list[Path]]:
 
 
 class TestTheRouteTableIsFrozen:
-    def test_the_frozen_list_holds_the_twelve_operations(self) -> None:
+    def test_the_frozen_list_holds_the_thirteen_operations(self) -> None:
         """Selbstschutz: eine leergelaufene Liste prueft nichts, und die Sollzahl ist selbst die
         Zusage (S3)."""
-        assert len(_ROUTES) == 12
-        assert len({path for _method, path, _code, _schema in _ROUTES}) == 11
+        assert len(_ROUTES) == 13
+        assert len({path for _method, path, _code, _schema in _ROUTES}) == 12
 
     def test_the_operations_come_in_the_expected_order(
         self, openapi_schema: dict[str, Any]
@@ -147,7 +153,7 @@ class TestTheRouteTableIsFrozen:
 
 
 class TestEveryHandlerKeepsItsAuthDependency:
-    def test_the_package_has_exactly_the_twelve_handlers(self) -> None:
+    def test_the_package_has_exactly_the_thirteen_handlers(self) -> None:
         """Selbstschutz: eine verschwundene Endpunktfunktion faellt sonst durch, weil die
         Parametrisierung unten kuerzer wird statt rot."""
         assert len(_handler_nodes()) == len(_ROUTES)

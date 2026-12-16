@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -65,16 +65,22 @@ async def auto_decided_ids(session: AsyncSession, project_id: int) -> set[int]:
     )
 
 
-async def filtered_photo_ids(
-    session: AsyncSession,
+# Die Reihenfolge der Projekt-Folge: Seitenabruf (`filtered_photo_ids`) und Positionsabfrage
+# (`photo_sequence_index`) sortieren beide ueber genau diese Konstante; `Photo.id` entscheidet bei
+# gleichem `taken_at`. Weichen beide ab, nennt der Zaehler der Detailseite eine falsche Stelle und
+# das Blaettern springt.
+PHOTO_SEQUENCE_ORDER = (Photo.taken_at, Photo.id)
+
+
+def filtered_photos_select(
     project_id: int,
     current_user_id: int,
     rating_status: RatingFilter | None,
-    limit: int,
-    offset: int,
     camera_id: int | None = None,
     person_ids: Sequence[int] = (),
-) -> tuple[list[int], int]:
+) -> Select[tuple[int]]:
+    """Die Ids der Fotos DIESES Projekts, die zum Filter passen - unsortiert, ungeschnitten.
+    Die Bewertungsfilter lesen ausschliesslich die Bewertungen von `current_user_id`."""
     own_rating = aliased(Rating)
     base = (
         select(Photo.id)
@@ -127,12 +133,45 @@ async def filtered_photo_ids(
         base = base.where(own_rating.favorite.is_(True))
     elif rating_status is not None:
         base = base.where(own_rating.status == RatingStatus(rating_status.value))
+    return base
 
+
+async def filtered_photo_ids(
+    session: AsyncSession,
+    project_id: int,
+    current_user_id: int,
+    rating_status: RatingFilter | None,
+    limit: int,
+    offset: int,
+    camera_id: int | None = None,
+    person_ids: Sequence[int] = (),
+) -> tuple[list[int], int]:
+    base = filtered_photos_select(project_id, current_user_id, rating_status, camera_id, person_ids)
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
 
-    paged = base.order_by(Photo.taken_at, Photo.id).offset(offset).limit(limit)
+    paged = base.order_by(*PHOTO_SEQUENCE_ORDER).offset(offset).limit(limit)
     ids = [row[0] for row in (await session.execute(paged)).all()]
     return ids, total
+
+
+async def photo_sequence_index(
+    session: AsyncSession,
+    project_id: int,
+    current_user_id: int,
+    rating_status: RatingFilter | None,
+    photo_id: int,
+    person_ids: Sequence[int] = (),
+) -> int | None:
+    """Die 0-basierte Stelle von `photo_id` in der gefilterten Folge, `None` ausserhalb des
+    Filters. Dieselbe Filterabfrage und dieselbe Sortierung wie `filtered_photo_ids`."""
+    filtered = filtered_photos_select(
+        project_id, current_user_id, rating_status, person_ids=person_ids
+    ).add_columns((func.row_number().over(order_by=PHOTO_SEQUENCE_ORDER) - 1).label("position"))
+    ranked = filtered.subquery()
+    position: int | None = (
+        await session.execute(select(ranked.c.position).where(ranked.c.id == photo_id))
+    ).scalar_one_or_none()
+    return position
 
 
 async def photos_by_id(session: AsyncSession, ids: list[int]) -> dict[int, Photo]:

@@ -3457,6 +3457,27 @@
         "title": "PhotoPersonOut",
         "type": "object"
       },
+      "PhotoSequencePositionOut": {
+        "description": "Die Stelle EINES Fotos in der gefilterten Folge - nur sie, keine Foto- oder Projektdaten.\n`None`: das Foto gehoert zum Projekt, passt aber nicht zum Filter.",
+        "properties": {
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "title": "PhotoSequencePositionOut",
+        "type": "object"
+      },
       "ProgressOut": {
         "description": "Die fuenf Verarbeitungsstufen. Bezugsgroesse ist ueberall `photo_count`.\n\nBewusst OHNE eine sechste Kennzahl \"Kriterien berechnet\" (`photo_criterion_scores`): Der\nKatalog umfasst genau diese fuenf Stufen, und die Zahl waere inhaltlich redundant zu `ranked`\n(beide entstehen im selben Lauf).",
         "properties": {
@@ -9508,6 +9529,98 @@
         "summary": "Set Duplicate Decision",
         "tags": [
           "duplicates"
+        ]
+      }
+    },
+    "/projects/{project_id}/photos/{photo_id}/sequence-position": {
+      "get": {
+        "description": "Die 0-basierte Stelle eines Fotos in der Folge, die `GET /projects/{project_id}/photos`\nmit denselben Filtern seitenweise liefert; `index = null`, wenn das Foto zum Projekt gehoert,\naber nicht zum Filter passt. Ein fehlendes und ein projektfremdes Foto ergeben dieselbe 404.",
+        "operationId": "photo_sequence_position_projects__project_id__photos__photo_id__sequence_position_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Photo Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rating_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RatingFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rating Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "person_id",
+            "required": false,
+            "schema": {
+              "items": {
+                "maximum": 1000000000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "title": "Person Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoSequencePositionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Photo Sequence Position",
+        "tags": [
+          "photos"
         ]
       }
     },
