@@ -144,6 +144,7 @@ ERWARTETE_STUFEN: dict[str, str] = {
     ".claude/skills/browse-app/SKILL.md": "keins",
     ".claude/skills/capture/SKILL.md": "schreibend",
     ".claude/skills/design-system/SKILL.md": "keins",
+    ".claude/skills/docker-lokal/SKILL.md": "keins",
     ".claude/skills/github-access/SKILL.md": "schreibend",
     ".claude/skills/laufstand/SKILL.md": "keins",
     ".claude/skills/penpot-design/SKILL.md": "keins",

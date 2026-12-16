@@ -31,8 +31,10 @@ Dienst `sicherung`. Er sichert die lokale Datenbank einmal täglich in das Host-
 `/var/lib/photosort-sicherungen` (Besitzer root, Rechte `0700`). Jede Instanz braucht ein eigenes
 Verzeichnis — zwei Stacks in einer Ablage verdrängen sich gegenseitig die Sicherungen. Betreibt
 derselbe Rechner auch die echte Instanz, oder soll lokal woanders gesichert werden, nennt
-`SICHERUNG_VERZEICHNIS` in `.env` einen anderen absoluten Pfad, nie einen im Repository-Checkout;
-wer lokal nicht sichern will, stoppt den Dienst (`docker compose stop sicherung`). Prüf- und
+`SICHERUNG_VERZEICHNIS` in `.env` einen anderen absoluten Pfad, nie einen im Repository-Checkout
+(einzige Ausnahme sind die Wegwerf-Stacks der Agenten: Für sie setzt `scripts/docker-lokal.sh`
+`SICHERUNG_VERZEICHNIS` auf `<Arbeitsbaum>/.docker-lokal/sicherungen`); wer lokal nicht sichern
+will, stoppt den Dienst (`docker compose stop sicherung`). Prüf- und
 Demo-Stack (`docker-compose.e2e.yml`, `docker-compose.demo.yml`) starten ihn nicht.
 
 Bis auf `/health` und `POST /auth/login` verlangt die API ein gültiges Login (siehe [`specs/decisions/0005-auth-implementation.md`](../specs/decisions/0005-auth-implementation.md)). Die beiden Konten werden beim ersten Start per Alembic-Seed-Migration aus `AUTH_SEED_USER1_*`/`AUTH_SEED_USER2_*` (siehe `.env.example`) angelegt.
@@ -178,6 +180,49 @@ Je Ausgang ein Handgriff:
   erneut laufen lassen; bei Formatbefunden reicht `./scripts/format.sh`. Ein `2` gewinnt gegen
   ein `1`: Ein Befund verlangt eine Änderung am Arbeitsstand, ein ungeprüfter Baum nur eine an
   der Umgebung.
+
+## Lokale Docker-Läufe von Agenten auf Fedora
+
+Agenten starten lokale Docker-Läufe ausschließlich über `scripts/docker-lokal.sh` im eigenen
+Arbeitsbaum; die verbindlichen Regeln stehen im Skill `docker-lokal`. Die Werkzeug-Shells der
+Agenten laufen mit `no_new_privs`. Ohne die folgende Regel verweigert SELinux den Domänenwechsel
+von `unconfined_t` nach `container_runtime_t` und protokolliert für jeden Docker-Start eine
+`avc: denied`-Zeile (`process2 nnp_transition`).
+
+**Einmalig von Daniel einrichten:** Ein lokales Richtlinienmodul `photosort-docker-nnp` mit genau
+einer Regel anlegen und einspielen:
+
+```bash
+cat > photosort-docker-nnp.cil <<'EOF'
+(allow unconfined_t container_runtime_t (process2 (nnp_transition)))
+EOF
+sudo semodule -i photosort-docker-nnp.cil
+rm photosort-docker-nnp.cil
+```
+
+**Prüfen:** Das Modul muss gelistet sein, SELinux muss `Enforcing` liefern, kein permissiver
+Eintrag für Docker/`container_runtime_t` bestehen und die Berechtigung gewährt sein:
+
+```bash
+semodule -l | grep '^photosort-docker-nnp'
+getenforce
+sudo semanage permissive -l
+selinux_check_access \
+  unconfined_u:unconfined_r:unconfined_t:s0 \
+  unconfined_u:unconfined_r:container_runtime_t:s0 \
+  process2 nnp_transition && echo "nnp_transition gewährt"
+```
+
+`scripts/docker-lokal.sh` prüft die letzte Bedingung vor jedem Lauf und bricht mit Exit `30` und
+Verweis auf diese Stelle ab, wenn sie fehlt; fehlen `selinuxenabled` oder
+`selinux_check_access`, gilt dasselbe. Der Rückweg entfernt das Modul wieder:
+
+```bash
+sudo semodule -r photosort-docker-nnp
+```
+
+Die Regel ist eine einzige `allow`-Regel: kein permissives Modul, kein `dontaudit`, SELinux
+bleibt `enforcing`.
 
 ## GitHub-CLI (`gh`)
 
@@ -910,6 +955,11 @@ synthetisch erzeugt. Gegen diesen Stack laufen die Playwright-Prüfungen aus `e2
 dieselben wie im blockierenden CI-Job `e2e`. Fachliche Grundlage:
 [`specs/features/0174-browser-zugang-fuer-claude.md`](../specs/features/0174-browser-zugang-fuer-claude.md)
 und [`specs/decisions/0058-browsergestuetzte-oberflaechenpruefung.md`](../specs/decisions/0058-browsergestuetzte-oberflaechenpruefung.md).
+
+**Agenten** rufen die Befehle dieses Abschnitts ausschließlich über `scripts/docker-lokal.sh` im
+eigenen Arbeitsbaum auf (Skill `docker-lokal`); dort heißt das Projekt `photosort-wt-<slug>`,
+Ablage und Caches liegen unter `.docker-lokal/`, aufgeräumt wird mit
+`scripts/docker-lokal.sh aufraeumen`.
 
 **Nur lokal starten:** Die Zugangsdaten in `docker-compose.e2e.yml` stehen im Klartext in einem
 öffentlichen Repository. Genau deshalb ist jede veröffentlichte Portbindung dieses Overlays auf

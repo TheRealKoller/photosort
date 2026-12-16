@@ -300,7 +300,7 @@ sind ein Widerspruch.
 |---|---|---|
 | lesend und schreibend | darf jede Operation des Katalogs | `capture`, `refinement`, `spec-writer`, `story-entwurf`, `ship-feature`, `ship-entwurf`, `github-access` |
 | nur lesend | darf ausschließlich lesende Operationen | `review` (der Orchestrator) |
-| kein GitHub-Zugriff | weder lesend noch schreibend | die fünf Perspektiven-Skills `review-tests`, `review-requirements`, `review-security`, `review-architecture`, `review-ux`; alle sieben Agenten-Dateien unter `.claude/agents/`; `browse-app`, `design-system`, `skiller` |
+| kein GitHub-Zugriff | weder lesend noch schreibend | die fünf Perspektiven-Skills `review-tests`, `review-requirements`, `review-security`, `review-architecture`, `review-ux`; alle sieben Agenten-Dateien unter `.claude/agents/`; `browse-app`, `design-system`, `docker-lokal`, `skiller` |
 
 **Warum die fünf Perspektiven-Skills die engste Stufe bekommen und nicht „nur lesend":** Sie
 führen keinen einzigen GitHub-Zugriff aus. Ihr Gegenstand ist ein lokaler Diff gegen `main`, den
