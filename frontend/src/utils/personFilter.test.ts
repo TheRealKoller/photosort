@@ -40,6 +40,10 @@ describe('parsePersonIds', () => {
     expect(parsePersonIds(params(...many))).toEqual(many.slice(0, 100).map(Number))
     expect(parsePersonIds(params('5', '5', ...many)).length).toBe(100)
     expect(parsePersonIds(params('1000000001', '4'))).toEqual([4])
+    for (const count of [150, 500]) {
+      const link = Array.from({ length: count }, (_, index) => String(count - index))
+      expect(parsePersonIds(params(...link))).toEqual(link.slice(0, 100).map(Number))
+    }
   })
 
   it('schreibt die Auswahl zurück und entfernt sie bei leerer Auswahl', () => {

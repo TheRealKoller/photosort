@@ -404,9 +404,11 @@ test('die Personen-Filtergruppe mit dem laengsten Namen scrollt bei 360 px in si
 
   const gruppe = page.getByRole('group', { name: 'Personen' })
   await expect(gruppe, 'Personen-Filtergruppe').toBeVisible()
-  // Vorbedingung: "Alle", beide Namen und "Beide" - exakt, gegen den trivialen Gruen-Fall einer
-  // Gruppe, die den langen Namen gar nicht traegt.
-  await expect(gruppe.getByRole('button')).toHaveCount(4)
+  // Vorbedingung: "Alle" und die beiden Demo-Namen, kein "Beide" mehr (Spec 0689) - exakt, gegen
+  // den trivialen Gruen-Fall einer Gruppe, die den langen Namen gar nicht traegt.
+  await expect(gruppe.getByRole('button')).toHaveCount(3)
+  await expect(gruppe.getByRole('button', { name: 'Alle', exact: true })).toBeVisible()
+  await expect(gruppe.getByRole('button', { name: /^Beide/ })).toHaveCount(0)
   const langerName = gruppe.getByRole('button', { name: DEMO_PERSONS.longest, exact: true })
   await expect(langerName, 'Eintrag mit dem 40-Zeichen-Namen').toBeVisible()
 
@@ -784,4 +786,62 @@ test('die Grossansicht und ein langer Kopf erzeugen kein horizontales Scrollen b
   expect(messung.scrollWidth, 'Dokumentbreite in der Grossansicht').toBeLessThanOrEqual(
     messung.clientWidth + TOLERANCE,
   )
+})
+
+/**
+ * specs/features/0689-beliebig-viele-personen-benennen.md: Mit 30 festgelegten Personen (darunter
+ * der 40-Zeichen-Name) steht keine der vier Personenansichten seitlich ueber. Die Personenliste
+ * wird per `page.route` gestubbt - die Demo-Daten tragen nur zwei Personen, und 30 echte anzulegen
+ * braeuchte 30 Gesichter. Die Ids liegen hoch, damit keine Fotoabfrage einer Demo-Person trifft.
+ */
+test('mit 30 festgelegten Personen steht keine Personenansicht seitlich ueber', async ({
+  page,
+}) => {
+  const persons = Array.from({ length: 30 }, (_, index) => ({
+    id: 900_000 + index,
+    name: index === 17 ? DEMO_PERSONS.longest : `Person Nummer ${index + 1}`,
+    reference_count: 1,
+    consider_in_album: index % 2 === 0,
+  }))
+  await page.route(/\/api\/persons$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback()
+      return
+    }
+    await route.fulfill({ json: persons })
+  })
+  const ratedId = await demoProjectId(page, DEMO_PROJECTS.rated)
+
+  for (const { label, path, marker } of [
+    {
+      label: 'Bildbestand',
+      path: `/projects/${ratedId}/photos`,
+      marker: page.getByRole('group', { name: 'Personen' }),
+    },
+    {
+      label: 'Album-Entwurf',
+      path: `/projects/${ratedId}/album`,
+      marker: page.getByRole('group', { name: 'Personen' }),
+    },
+    {
+      label: 'Personen',
+      path: '/persons',
+      marker: page.getByRole('switch', { name: 'Im Album berücksichtigen' }).nth(29),
+    },
+    {
+      label: 'Personenuebersicht',
+      path: `/projects/${ratedId}/persons`,
+      marker: page.getByRole('heading', { level: 2, name: DEMO_PERSONS.longest }),
+    },
+  ]) {
+    await page.goto(path)
+    await expect(marker, `Vorbedingung ${label}: 30 Personen geladen`).toBeVisible()
+    const dokument = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }))
+    expect(dokument.scrollWidth, `Dokumentbreite: ${label}`).toBeLessThanOrEqual(
+      dokument.clientWidth + TOLERANCE,
+    )
+  }
 })

@@ -12,7 +12,8 @@ import math
 import re
 import sqlite3
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,8 @@ import httpx
 import pytest
 import pytest_asyncio
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort import persons as persons_module
@@ -898,6 +900,111 @@ async def test_the_person_filter_is_and_over_three_persons(
 
     assert response.status_code == 200
     assert [item["id"] for item in response.json()["items"]] == [all_three.id]
+
+
+@contextmanager
+def _count_selects() -> Iterator[list[str]]:
+    statements: list[str] = []
+
+    def _listener(
+        _conn: Any, _cursor: Any, statement: str, _params: Any, _context: Any, _many: bool
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _listener)
+    try:
+        yield statements
+    finally:
+        event.remove(Engine, "before_cursor_execute", _listener)
+
+
+async def test_the_select_count_does_not_grow_with_the_number_of_filtered_persons(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    """Spec 0689 S4: Die UND-Verknuepfung ist EINE gruppierte Abfrage - mit 30 Personen im
+    Filter laufen an beiden Lesepfaden genau so viele SELECTs wie mit einer."""
+    project = await lay.project()
+    await db_session.commit()
+    user = await _user(db_session)
+    persons = []
+    anchor_project = await lay.project("Anker")
+    for index in range(30):
+        own_anchor = await lay.photo(anchor_project, f"anker-{index}", None)
+        await db_session.commit()
+        persons.append(
+            await create_person(
+                db_session,
+                name=f"Person {index}",
+                embedding=face_embedding(index + 2),
+                face_box=face_box(0),
+                model_key=MODEL_KEY,
+                photo_id=own_anchor.id,
+                user_id=user.id,
+            )
+        )
+        await db_session.commit()
+    photo = await lay.photo(project, "alle")
+    await db_session.flush()
+    for person in persons:
+        db_session.add(
+            PhotoPersonDetection(photo_id=photo.id, person_id=person.id, computed_at=NOW)
+        )
+    await db_session.commit()
+
+    counts: dict[tuple[str, int], int] = {}
+    for size in (1, 30):
+        params = [("person_id", person.id) for person in persons[:size]]
+        for label, path in (
+            ("liste", f"/projects/{project.id}/photos"),
+            ("stelle", f"/projects/{project.id}/photos/{photo.id}/sequence-position"),
+        ):
+            with _count_selects() as statements:
+                response = await client.get(path, params=params)
+            assert response.status_code == 200, response.text
+            counts[(label, size)] = len(statements)
+        listing = await client.get(f"/projects/{project.id}/photos", params=params)
+        assert [item["id"] for item in listing.json()["items"]] == [photo.id]
+
+    assert counts[("liste", 1)] == counts[("liste", 30)]
+    assert counts[("stelle", 1)] == counts[("stelle", 30)]
+
+
+async def test_creating_marking_and_removing_log_no_name_and_no_feature(
+    client: httpx.AsyncClient,
+    lay: Lay,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Spec 0689 S3: Anlegen, Umschalten der Markierung und Entfernen schreiben weder den Namen
+    noch einen Merkmalswert in ein Log - auf keiner Stufe."""
+    name = "Zebulon Geheimname"
+    green = await lay.photo(await lay.project(), "gruen", GREEN)
+    await db_session.commit()
+    caplog.set_level("DEBUG")
+
+    created = await client.post(
+        "/persons", json={"name": name, "photo_id": green.id, "face_index": 0}
+    )
+    assert created.status_code == 201, created.text
+    person_id = created.json()["person"]["id"]
+    for value in (True, False):
+        toggled = await client.put(
+            f"/persons/{person_id}/consider-in-album", json={"consider_in_album": value}
+        )
+        assert toggled.status_code == 200
+    assert (await client.delete(f"/persons/{person_id}")).status_code == 204
+
+    # Nur die Logger der Anwendung: Der SQLite-Treiber der Tests protokolliert auf DEBUG seine
+    # gebundenen Parameter; in Betrieb laeuft asyncpg ohne solche Zeilen.
+    logged = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("photosort")
+    )
+    assert name not in logged
+    assert "Zebulon" not in logged
+    for value in face_embedding(0)[:4]:
+        if value != 0.0:
+            assert repr(value) not in logged
 
 
 # --- Laufzusammenfassung --------------------------------------------------------------------

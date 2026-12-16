@@ -1049,6 +1049,33 @@ async def test_the_cloud_sees_the_same_requests_with_and_without_persons(tmp_pat
     assert with_persons[1], "die Sehenswuerdigkeits-Doubles wurden gerufen"
 
 
+async def test_recognising_a_marked_person_logs_no_name_and_no_feature(
+    db_session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 0689 S3: Ein Lauf, der eine markierte Person erkennt und den Vorschlag rechnet,
+    schreibt weder ihren Namen noch einen Merkmalswert in ein Log."""
+    caplog.set_level("DEBUG")
+    lay, _strong, _weak = await _draft_lay(db_session, tmp_path)
+    anna = await _define(db_session, ANNA, 0, lay.anchor, lay.user)
+    assert await set_consider_in_album(db_session, anna.id, True)
+    await db_session.commit()
+    analyzer = FakeFaceAnalyzer({RED: [], GREEN: [face_embedding(0)]})
+
+    run = await _run(db_session, lay.project, lay.scoring_run, tmp_path, lambda: analyzer)
+
+    assert run.status is ScanStatus.SUCCESS
+    assert await _detections(db_session)
+    # Nur die Logger der Anwendung, nicht der SQLite-Treiber der Tests mit seinen Parametern.
+    logged = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("photosort")
+    )
+    assert caplog.records, "der Lauf hat ueberhaupt protokolliert"
+    assert ANNA not in logged
+    for value in face_embedding(0):
+        if value != 0.0:
+            assert repr(value) not in logged
+
+
 async def test_the_cloud_sees_the_same_requests_with_marking_on_and_off(tmp_path: Path) -> None:
     """Spec 0689 S5: Die Markierung "Im Album berücksichtigen" wird erst nach allen Cloud-Phasen
     gelesen - mit und ohne Markierung gehen dieselben Anfragen an beide Cloud-Pfade, und die

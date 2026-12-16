@@ -826,6 +826,23 @@ describe('PhotoGridPage: Personenfilter (Spec 0292)', () => {
     )
   })
 
+  it.each([150, 500])(
+    'sendet aus einem Direktlink mit %i Ids höchstens 100 an den Server',
+    async (count) => {
+      vi.mocked(personsApi.listPersons).mockReturnValue(new Promise(() => {}))
+      const query = Array.from({ length: count }, (_, index) => `person=${index + 1}`).join('&')
+      renderPage(`/projects/1/photos?${query}`)
+
+      await waitFor(() => expect(photosApi.listPhotos).toHaveBeenCalled())
+      for (const [, params] of vi.mocked(photosApi.listPhotos).mock.calls) {
+        expect(params?.personIds?.length ?? 0).toBeLessThanOrEqual(100)
+      }
+      expect(vi.mocked(photosApi.listPhotos).mock.lastCall?.[1]?.personIds).toEqual(
+        Array.from({ length: 100 }, (_, index) => index + 1),
+      )
+    },
+  )
+
   it('schickt person_id zusammen mit dem Bewertungsfilter an den Server', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BERTA])
     renderPage('/projects/1/photos?filter=album_worthy&person=7&person=8')
