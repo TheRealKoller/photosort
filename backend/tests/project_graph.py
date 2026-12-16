@@ -142,10 +142,12 @@ async def get_or_create_person(session: AsyncSession) -> Person:
     """Die GLOBALE Person samt einer Referenz - wiederverwendbar, damit zwei
     Projekte auf DIESELBE Person zeigen. Ohne Projekt- und Fotobezug: eine Projektloeschung
     darf sie nicht beruehren."""
-    existing = (await session.execute(select(Person).where(Person.slot == 1))).scalar_one_or_none()
+    existing = (
+        await session.execute(select(Person).where(Person.name_key == "graph-person"))
+    ).scalar_one_or_none()
     if existing is not None:
         return existing
-    person = Person(slot=1, name="Graph-Person", name_key="graph-person")
+    person = Person(name="Graph-Person", name_key="graph-person", consider_in_album=True)
     session.add(person)
     await session.flush()
     session.add(

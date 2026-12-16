@@ -591,8 +591,8 @@ class TestTheThresholdComesFromTheSelectionModule:
 _Rebuild = Callable[[AsyncSession, int], Awaitable[None]]
 
 
-async def _person(session: AsyncSession, slot: int, name: str) -> Person:
-    person = Person(slot=slot, name=name, name_key=name.casefold())
+async def _person(session: AsyncSession, name: str) -> Person:
+    person = Person(name=name, name_key=name.casefold(), consider_in_album=True)
     session.add(person)
     await session.flush()
     return person
@@ -705,7 +705,7 @@ class TestThePersonsOfTheDraft:
         """Dieselben Namen, nach denen der Personenfilter filtert: Die Korrektur geht der
         Erkennung vor, ein entfernter Name zaehlt nicht."""
         lay = await _PersonLay().build(db_session)
-        anna = await _person(db_session, 1, "Anna")
+        anna = await _person(db_session, "Anna")
         if detected:
             await _detect(db_session, lay.weak, anna)
         if correction is not None:
@@ -723,7 +723,7 @@ class TestThePersonsOfTheDraft:
         lenkt Platz 2 nicht um. Dasselbe Foto auswahlfaehig gemacht bekommt ihn - das Paar steht
         in einem Fall, weil die erste Haelfte allein auch ohne jede Personenwirkung bestuende."""
         lay = await _PersonLay().build(db_session)
-        anna = await _person(db_session, 1, "Anna")
+        anna = await _person(db_session, "Anna")
         carrier = await _photo(db_session, lay.project, 4, offset=SIMILARITY_TIME_WINDOW)
         await _motifs(
             db_session, carrier, {"a": _NONE}, excluded=lage == "ausgeschlossenes-dokument"
@@ -762,7 +762,7 @@ class TestThePersonsOfTheDraft:
         `delete_person` und einem Neuaufbau nicht mehr."""
         with_anna = await _PersonLay().build(db_session, "Mit")
         twin = await _PersonLay().build(db_session, "Ohne")
-        anna = await _person(db_session, 1, "Anna")
+        anna = await _person(db_session, "Anna")
         await _detect(db_session, with_anna.weak, anna)
         await _correct(db_session, with_anna.weak, anna, applies=True)
         await rebuild_run_selection(db_session, with_anna.project.id)
@@ -788,7 +788,7 @@ class TestThePersonsOfTheDraft:
         """Eine nach dem Lauf eingefuegte Erkennung wirkt beim naechsten Neuaufbau - es gibt
         keinen Schnappschuss der Personen je Lauf."""
         lay = await _PersonLay().build(db_session)
-        anna = await _person(db_session, 1, "Anna")
+        anna = await _person(db_session, "Anna")
         await rebuild(db_session, lay.project.id)
         assert await lay.draft() == _WITHOUT_PERSON
 

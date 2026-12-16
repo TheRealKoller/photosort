@@ -132,6 +132,7 @@ from photosort.persons import (
     create_person,
     delete_person,
     person_name_key,
+    set_consider_in_album,
     set_correction,
 )
 from photosort.places import place_cell
@@ -1168,7 +1169,7 @@ async def _seed_demo_persons(
 
     Referenzen entstehen ueber DIESELBEN Dienstfunktionen wie aus der Oberflaeche
     (`create_person`, `assign_face`) - kein zweiter Schreibweg fuer biometrische Referenzen,
-    und dieselben Pruefungen (Slot, Name, Merkmal, Abstand zur anderen Person) gelten auch hier.
+    und dieselben Pruefungen (Name, Merkmal, Abstand zu jeder anderen Person) gelten auch hier.
     Ohne vorhandenes Konto entsteht keine Person: Jedes gezeigte Gesicht schreibt eine Korrektur
     dieses Kontos, und der Seeder legt nie selbst eines an."""
     if not user_ids or len(photos) <= _DEMO_PERSON_MAX_PHOTO_INDEX:
@@ -1179,17 +1180,17 @@ async def _seed_demo_persons(
         for name, (photo_index, embedding) in zip(
             DEMO_PERSON_NAMES, _DEMO_PERSON_FIRST_REFERENCES, strict=True
         ):
-            persons.append(
-                await create_person(
-                    session,
-                    name=clean_person_name(name),
-                    embedding=embedding,
-                    face_box=_DEMO_FACE_BOX,
-                    model_key=MODEL_KEY,
-                    photo_id=photos[photo_index].id,
-                    user_id=user_id,
-                )
+            person = await create_person(
+                session,
+                name=clean_person_name(name),
+                embedding=embedding,
+                face_box=_DEMO_FACE_BOX,
+                model_key=MODEL_KEY,
+                photo_id=photos[photo_index].id,
+                user_id=user_id,
             )
+            await set_consider_in_album(session, person.id, True)
+            persons.append(person)
         for person_index, photo_index, embedding in _DEMO_PERSON_MORE_REFERENCES:
             await assign_face(
                 session,

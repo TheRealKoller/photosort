@@ -39,7 +39,7 @@ async def _photos(session: AsyncSession, project: Project) -> list[Photo]:
 
 
 async def _person_on(session: AsyncSession, photos: list[Photo]) -> int:
-    anna = Person(slot=1, name="Anna", name_key="anna")
+    anna = Person(name="Anna", name_key="anna")
     session.add(anna)
     await session.flush()
     for photo in photos:
@@ -196,7 +196,7 @@ async def test_another_users_ratings_do_not_move_the_own_index(
         (0, 1, []),
         (MAX_QUERY_POSITION + 1, 1, []),
         (1, 1, [("person_id", 0)]),
-        (1, 1, [("person_id", 1), ("person_id", 2), ("person_id", 1)]),
+        (1, 1, [("person_id", 1)] * 101),
         (1, 1, [("rating_status", "everything")]),
     ],
 )

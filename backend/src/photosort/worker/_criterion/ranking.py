@@ -23,7 +23,7 @@ from photosort.models import (
     Project,
 )
 from photosort.motif_strengths import load_effective_strengths
-from photosort.persons import load_effective_persons
+from photosort.persons import album_considered_person_ids, load_effective_persons
 from photosort.places import (
     PLACE_LEVELS,
     PlaceInfo,
@@ -439,6 +439,9 @@ async def apply_run_selection(
     # gehoert in keine Logzeile und keinen Fehlertext, denn beide ueberleben die Loeschung der
     # Person.
     persons_by_photo_id = await load_effective_persons(session, eligible_ids)
+    # NUR hier wird die Markierung "im Album beruecksichtigen" gelesen: nach allen Cloud-Phasen,
+    # lokal, und schneidet ausschliesslich die Personen-Ids fuer `selection.py` zu.
+    considered_person_ids = await album_considered_person_ids(session)
 
     candidates_by_event: dict[int, list[SelectionCandidate]] = {}
     position_by_event: dict[int, int] = {}
@@ -456,7 +459,9 @@ async def apply_run_selection(
                     for motif_key, effective in strengths_by_photo_id.get(photo_id, {}).items()
                 },
                 person_ids=frozenset(
-                    assignment.person_id for assignment in persons_by_photo_id.get(photo_id, [])
+                    assignment.person_id
+                    for assignment in persons_by_photo_id.get(photo_id, [])
+                    if assignment.person_id in considered_person_ids
                 ),
             )
         )

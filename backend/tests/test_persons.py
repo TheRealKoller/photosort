@@ -34,9 +34,9 @@ from photosort.persons import (
     InvalidEmbedding,
     InvalidPersonName,
     PersonAssignment,
-    PersonLimitReached,
     PersonNotFound,
     ResemblesOtherPerson,
+    album_considered_person_ids,
     assign_face,
     assigned_face_boxes,
     clean_person_name,
@@ -46,6 +46,7 @@ from photosort.persons import (
     list_persons,
     load_effective_persons,
     person_name_key,
+    set_consider_in_album,
     set_correction,
 )
 from tests.import_closure import SRC_DIR
@@ -377,7 +378,7 @@ class TestTheEffectiveAssignment:
             "corrected"
         }
 
-    async def test_both_persons_are_listed_by_slot(self, db_session: AsyncSession) -> None:
+    async def test_both_persons_are_listed_by_person_id(self, db_session: AsyncSession) -> None:
         user = await _user(db_session)
         [anchor, photo] = await _photos(db_session, 2)
         anna = await _person(db_session, "Anna", anchor, user, index=0)
@@ -520,7 +521,7 @@ class TestCreatingPersons:
 
         person = await _person(db_session, "Anna", photo, user, index=0)
 
-        assert person.slot == 1
+        assert person.consider_in_album is False
         assert person.name_key == "anna"
         assert await _rows_with_person(db_session, person.id) == {
             "person_references": 1,
@@ -541,16 +542,18 @@ class TestCreatingPersons:
             reference_id,
         )
 
-    async def test_a_third_person_is_refused(self, db_session: AsyncSession) -> None:
+    async def test_more_than_two_persons_can_be_created(self, db_session: AsyncSession) -> None:
         user = await _user(db_session)
         [photo] = await _photos(db_session, 1)
         await _person(db_session, "Anna", photo, user, index=0)
         await _person(db_session, "Berta", photo, user, index=1)
 
-        with pytest.raises(PersonLimitReached):
-            await _person(db_session, "Clara", photo, user, index=2)
+        clara = await _person(db_session, "Clara", photo, user, index=2)
 
-    async def test_after_removing_a_person_a_slot_is_free_again(
+        assert clara.name == "Clara"
+        assert len((await db_session.execute(select(Person))).scalars().all()) == 3
+
+    async def test_after_removing_a_person_a_new_one_can_be_created(
         self, db_session: AsyncSession
     ) -> None:
         user = await _user(db_session)
@@ -561,7 +564,35 @@ class TestCreatingPersons:
 
         clara = await _person(db_session, "Clara", photo, user, index=2)
 
-        assert clara.slot == 1
+        assert clara.id > anna.id
+        assert await db_session.get(Person, anna.id) is None
+
+    async def test_a_new_reference_is_checked_against_every_other_person(
+        self, db_session: AsyncSession
+    ) -> None:
+        user = await _user(db_session)
+        [photo] = await _photos(db_session, 1)
+        await _person(db_session, "Anna", photo, user, index=0)
+        await _person(db_session, "Berta", photo, user, index=1)
+
+        with pytest.raises(ResemblesOtherPerson):
+            await _person(db_session, "Clara", photo, user, index=1, box=_box(2))
+
+        assert len((await db_session.execute(select(Person))).scalars().all()) == 2
+
+    async def test_the_marking_is_off_for_a_new_person_and_can_be_toggled(
+        self, db_session: AsyncSession
+    ) -> None:
+        user = await _user(db_session)
+        [photo] = await _photos(db_session, 1)
+        anna = await _person(db_session, "Anna", photo, user, index=0)
+        assert await album_considered_person_ids(db_session) == set()
+
+        assert await set_consider_in_album(db_session, anna.id, True) is True
+        assert await album_considered_person_ids(db_session) == {anna.id}
+        assert await set_consider_in_album(db_session, 4711, True) is False
+        listing = await list_persons(db_session, model_key=MODEL)
+        assert [(entry.id, entry.consider_in_album) for entry in listing] == [(anna.id, True)]
 
     async def test_a_duplicate_name_is_refused(self, db_session: AsyncSession) -> None:
         user = await _user(db_session)
@@ -1202,6 +1233,8 @@ class TestDeletingAPerson:
         [photo, other_photo] = await _photos(db_session, 2)
         anna = await _person(db_session, "Anna", photo, user, index=0)
         berta = await _person(db_session, "Berta", other_photo, user, index=1)
+        await set_consider_in_album(db_session, anna.id, True)
+        await set_consider_in_album(db_session, berta.id, True)
         await _assign(db_session, anna, other_photo, user, axis=0, box=_box(5))
         db_session.add_all([_detection(other_photo, anna), _detection(photo, berta, _box(8))])
         await db_session.flush()
@@ -1216,6 +1249,7 @@ class TestDeletingAPerson:
             "photo_person_corrections": 0,
         }
         assert await db_session.get(Person, anna.id) is None
+        assert await album_considered_person_ids(db_session) == {berta.id}
         assert await _rows_with_person(db_session, berta.id) == berta_before
         assert await db_session.get(Person, berta.id) is not None
 
@@ -1236,7 +1270,7 @@ class TestDeletingAPerson:
 
 
 class TestTheListing:
-    async def test_persons_are_listed_by_slot_with_their_current_reference_count(
+    async def test_persons_are_listed_by_person_id_with_their_current_reference_count(
         self, db_session: AsyncSession
     ) -> None:
         user = await _user(db_session)
@@ -1245,6 +1279,7 @@ class TestTheListing:
         berta = await _person(db_session, "Berta", photo, user, index=1)
         await delete_person(db_session, anna.id)
         clara = await _person(db_session, "Clara", photo, user, index=2)
+        await set_consider_in_album(db_session, berta.id, True)
         db_session.add(
             PersonReference(person_id=berta.id, embedding=_basis(1), model_key=OLD_MODEL)
         )
@@ -1252,9 +1287,12 @@ class TestTheListing:
 
         listing = await list_persons(db_session, model_key=MODEL)
 
-        assert [(entry.id, entry.name, entry.reference_count) for entry in listing] == [
-            (clara.id, "Clara", 1),
-            (berta.id, "Berta", 1),
+        assert [
+            (entry.id, entry.name, entry.reference_count, entry.consider_in_album)
+            for entry in listing
+        ] == [
+            (berta.id, "Berta", 1, True),
+            (clara.id, "Clara", 1, False),
         ]
 
     async def test_centroids_ignore_references_of_another_model(

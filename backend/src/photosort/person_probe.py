@@ -60,14 +60,14 @@ class PersonCounts:
 
 
 def count_trail(
-    person_ids_by_slot: Sequence[int],
+    person_ids: Sequence[int],
     detections: Iterable[Pair],
     corrections: Mapping[Pair, bool],
 ) -> tuple[PersonCounts, ...]:
     """Rein: je Person die fuenf Zahlen aus roher Erkennung gegen Korrektur."""
     detected = set(detections)
     result: list[PersonCounts] = []
-    for position, person_id in enumerate(person_ids_by_slot, start=1):
+    for person_id in person_ids:
         mine = {pair for pair in detected if pair[1] == person_id}
         wrong = sum(1 for pair in mine if corrections.get(pair) is False)
         added = sum(
@@ -82,7 +82,7 @@ def count_trail(
         )
         result.append(
             PersonCounts(
-                label=f"Person {position}",
+                label=f"Person {person_id}",
                 recognised=len(mine),
                 correct=len(mine) - wrong,
                 wrong=wrong,
@@ -101,7 +101,7 @@ async def read_counts(session: AsyncSession, project_id: int) -> tuple[PersonCou
         raise PersonProbeError(f"Es gibt kein Projekt mit der Id {project_id}.")
     photos = select(Photo.id).where(Photo.project_id == project_id)
     person_ids = list(
-        (await session.execute(select(Person.id).order_by(Person.slot))).scalars().all()
+        (await session.execute(select(Person.id).order_by(Person.id))).scalars().all()
     )
     detections = [
         (photo_id, person_id)
@@ -134,7 +134,7 @@ def _rate(counts: PersonCounts) -> str:
 
 
 def render_report(project_id: int, counts: Sequence[PersonCounts]) -> str:
-    """Markdown, AUSSCHLIESSLICH Anzahlen und "Person 1/2" - kein Name, kein Pfad, kein Foto."""
+    """Markdown, AUSSCHLIESSLICH Anzahlen und "Person <id>" - kein Name, kein Pfad, kein Foto."""
     lines = [f"# Personen-Messung, Projekt {project_id}", ""]
     if not counts:
         lines.append("Keine Person festgelegt.")

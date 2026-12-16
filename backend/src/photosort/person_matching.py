@@ -28,7 +28,7 @@ MIN_DETECTION_SCORE = 0.90
 MIN_FACE_SIDE_PX = 100
 # Kosinus zum Schwerpunkt der Referenzen, ab dem ein Gesicht Kandidat einer Person ist.
 ACCEPT_SIMILARITY = 0.50
-# Um so viel muss die Aehnlichkeit die zur anderen Person uebertreffen.
+# Um so viel muss die groesste Aehnlichkeit die zweitgroesste uebertreffen.
 DISTINCT_MARGIN = 0.10
 MAX_FACES_PER_PHOTO = 20
 MAX_REFERENCES_PER_PERSON = 20
@@ -107,36 +107,51 @@ def similarities_to(
     return {person_id: cosine(embedding, center) for person_id, center in centroids.items()}
 
 
-def _is_candidate(person_id: int, similarities: Mapping[int, float]) -> bool:
-    similarity = similarities[person_id]
-    if not similarity >= ACCEPT_SIMILARITY:
-        return False
-    return all(
-        similarity - other >= DISTINCT_MARGIN
-        for other_id, other in similarities.items()
-        if other_id != person_id
-    )
-
-
 def decide_assignments(faces: Sequence[Mapping[int, float]]) -> dict[int, int]:
     """Die auf einem Foto sicher erkannten Personen, je Person mit dem Index ihres EINEN
     Kandidatengesichts in `faces`.
 
     `faces` traegt je verwertbarem Gesicht die Aehnlichkeit zu jeder Person mit Schwerpunkt.
-    Kandidat einer Person ist ein Gesicht, wenn es `ACCEPT_SIMILARITY` erreicht und die
-    Aehnlichkeit zu jeder anderen Person um mindestens `DISTINCT_MARGIN` uebertrifft - damit ist
-    jedes Gesicht hoechstens einer Person Kandidat. Erkannt ist eine Person nur, wenn GENAU EIN
-    Gesicht ihr Kandidat ist; bei zweien ist eines sicher falsch."""
+    Kandidat einer Person ist ein Gesicht, wenn die groesste Aehnlichkeit `ACCEPT_SIMILARITY`
+    erreicht und die zweitgroesste um mindestens `DISTINCT_MARGIN` uebertreffen - ohne weitere
+    Person mit Schwerpunkt entfaellt der Abstand. Eine NaN-Aehnlichkeit macht das Gesicht
+    unbrauchbar (wie in der paarweisen Pruefung), ein Gleichstand an der Spitze ergibt keinen
+    Kandidaten. Erkannt ist eine Person nur, wenn GENAU EIN Gesicht ihr Kandidat ist; bei zweien
+    ist eines sicher falsch. Das Ergebnis ist nach `Person.id` geordnet."""
     candidates: dict[int, list[int]] = {}
     for index, similarities in enumerate(faces):
-        for person_id in similarities:
-            if _is_candidate(person_id, similarities):
-                candidates.setdefault(person_id, []).append(index)
-    return {person_id: indices[0] for person_id, indices in candidates.items() if len(indices) == 1}
+        if not similarities:
+            continue
+        items = list(similarities.items())
+        if any(math.isnan(similarity) for _person_id, similarity in items):
+            continue
+        best_person, best = items[0]
+        second = -math.inf
+        tied = False
+        for person_id, similarity in items[1:]:
+            if similarity > best:
+                second = best
+                best_person, best = person_id, similarity
+                tied = False
+            elif similarity == best:
+                tied = True
+                second = best
+            elif similarity > second:
+                second = similarity
+        if tied or not best >= ACCEPT_SIMILARITY:
+            continue
+        if len(items) > 1 and not best - second >= DISTINCT_MARGIN:
+            continue
+        candidates.setdefault(best_person, []).append(index)
+    return {
+        person_id: indices[0]
+        for person_id, indices in sorted(candidates.items())
+        if len(indices) == 1
+    }
 
 
 def conflicts_with_other_person(similarity_to_other: float) -> bool:
-    """Ein neu gezeigtes Gesicht, das dem Schwerpunkt der ANDEREN Person die Annahmeschwelle
-    erreicht, wird abgelehnt. Hier ist die sichere Richtung das Ablehnen: Eine NaN-Aehnlichkeit
-    gilt deshalb als Konflikt."""
+    """Ein neu gezeigtes Gesicht, das dem Schwerpunkt irgendeiner anderen Person die
+    Annahmeschwelle erreicht, wird abgelehnt. Hier ist die sichere Richtung das Ablehnen: Eine
+    NaN-Aehnlichkeit gilt deshalb als Konflikt."""
     return not similarity_to_other < ACCEPT_SIMILARITY

@@ -278,7 +278,7 @@ async def test_a_vanished_photo_takes_its_person_detection_and_correction_along(
         last_modified=modified,
     )
     user = User(username="u", password_hash="h")
-    person = Person(slot=1, name="Anna", name_key="anna")
+    person = Person(name="Anna", name_key="anna")
     db_session.add_all([photo, user, person])
     await db_session.flush()
     db_session.add_all(

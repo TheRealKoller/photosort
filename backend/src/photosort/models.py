@@ -10,7 +10,6 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
-    SmallInteger,
     String,
     UniqueConstraint,
     func,
@@ -1354,26 +1353,23 @@ class PhotoMotifCorrection(Base):
 
 
 class Person(Base):
-    """Eine der hoechstens zwei benannten Personen - GLOBAL, ohne Projekt- und ohne Fotobezug.
+    """Eine ausdruecklich benannte Person - GLOBAL, ohne Projekt- und ohne Fotobezug, beliebig viele.
 
-    "Hoechstens zwei" und "kein Name doppelt" sind STRUKTURELL wahr, auch bei gleichzeitigen
-    Anlagen: `slot IN (1, 2)` mit `UNIQUE(slot)`, und `UNIQUE(name_key)` ueber NFC + `casefold`
-    des Namens. Ein gleichzeitiges Anlegen scheitert an einem der Constraints und wird `409`.
+    "Kein Name doppelt" ist STRUKTURELL wahr, auch bei gleichzeitigen Anlagen: `UNIQUE(name_key)`
+    ueber NFC + `casefold` des Namens. Ein gleichzeitiges Anlegen scheitert an diesem Constraint und
+    wird `409`. `consider_in_album` ist die globale Markierung fuer den Auswahlvorschlag (Default
+    `false`, Bestand nach der Migration `true`); Erkennung, Filter und Anzeige lesen sie nicht.
 
     Geloescht wird ausschliesslich ueber `persons.py::delete_person`, in einer Transaktion samt
     Referenzen, Erkennungen und Korrekturen. Die Phase `persons` liest nie `name`."""
 
     __tablename__ = "persons"
-    __table_args__ = (
-        CheckConstraint("slot IN (1, 2)", name="ck_persons_slot"),
-        UniqueConstraint("slot", name="uq_persons_slot"),
-        UniqueConstraint("name_key", name="uq_persons_name_key"),
-    )
+    __table_args__ = (UniqueConstraint("name_key", name="uq_persons_name_key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    slot: Mapped[int] = mapped_column(SmallInteger)
     name: Mapped[str]
     name_key: Mapped[str]
+    consider_in_album: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -1389,6 +1385,7 @@ class PersonReference(Base):
     ein."""
 
     __tablename__ = "person_references"
+    __table_args__ = (Index("ix_person_references_person_id", "person_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     person_id: Mapped[int] = mapped_column(
@@ -1426,7 +1423,10 @@ class PhotoPersonDetection(Base):
     (fuer Dritte, wenn sie ein unbekanntes Gesicht betraefe)."""
 
     __tablename__ = "photo_person_detections"
-    __table_args__ = (_face_box_check("photo_person_detections"),)
+    __table_args__ = (
+        _face_box_check("photo_person_detections"),
+        Index("ix_photo_person_detections_person_id", "person_id"),
+    )
 
     photo_id: Mapped[int] = mapped_column(
         ForeignKey("photos.id", name="fk_photo_person_detections_photo_id"), primary_key=True
@@ -1459,6 +1459,7 @@ class PhotoPersonCorrection(Base):
     __table_args__ = (
         UniqueConstraint("photo_id", "person_id", name="uq_photo_person_correction_photo_person"),
         UniqueConstraint("reference_id", name="uq_photo_person_corrections_reference_id"),
+        Index("ix_photo_person_corrections_person_id", "person_id"),
         _face_box_check("photo_person_corrections"),
         CheckConstraint(
             "face_box_x IS NULL OR applies",

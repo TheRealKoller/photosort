@@ -1127,6 +1127,20 @@
         "title": "CollapsedDaysIn",
         "type": "object"
       },
+      "ConsiderInAlbumIn": {
+        "additionalProperties": false,
+        "properties": {
+          "consider_in_album": {
+            "title": "Consider In Album",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "consider_in_album"
+        ],
+        "title": "ConsiderInAlbumIn",
+        "type": "object"
+      },
       "CostByPurposeOut": {
         "description": "`has_unrecorded_runs` ist wahr, wenn mindestens einer der beiden Befunde zutrifft (beim\nPosten `review` nur Befund (b), siehe `_cost_out`). Es wird nichts geschaetzt und nichts\nhochgerechnet; der Betrag bleibt die Summe des tatsaechlich Erfassten.",
         "properties": {
@@ -3151,6 +3165,10 @@
       },
       "PersonOut": {
         "properties": {
+          "consider_in_album": {
+            "title": "Consider In Album",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -3167,7 +3185,8 @@
         "required": [
           "id",
           "name",
-          "reference_count"
+          "reference_count",
+          "consider_in_album"
         ],
         "title": "PersonOut",
         "type": "object"
@@ -5968,7 +5987,7 @@
     },
     "/persons": {
       "get": {
-        "description": "Die festgelegten Personen nach Slot. `reference_count` zaehlt nur gezeigte Gesichter des\naktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht erkannt.",
+        "description": "Die festgelegten Personen in `Person.id`-Reihenfolge. `reference_count` zaehlt nur gezeigte\nGesichter des aktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht\nerkannt.",
         "operationId": "get_persons_persons_get",
         "responses": {
           "200": {
@@ -5997,7 +6016,7 @@
         ]
       },
       "post": {
-        "description": "Legt eine Person NUR zusammen mit ihrer ersten Referenz an - dem Gesicht unter\n`face_index` auf der Display-Variante des Fotos - und ordnet ihr dieses Gesicht auf dem Foto per\nKorrektur zu. Hoechstens zwei Personen, kein Name doppelt (nach NFC und `casefold`); ein\ngleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht der\nanderen Person gleicht oder ihr auf diesem Foto schon gehoert. Keine Zahl, keine Schwelle in\nEingabe oder Antwort.",
+        "description": "Legt eine Person NUR zusammen mit ihrer ersten Referenz an - dem Gesicht unter\n`face_index` auf der Display-Variante des Fotos - und ordnet ihr dieses Gesicht auf dem Foto per\nKorrektur zu. Beliebig viele Personen, kein Name doppelt (nach NFC und `casefold`); ein\ngleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht einer\nanderen Person gleicht oder ihr auf diesem Foto schon gehoert. Keine Zahl, keine Schwelle in\nEingabe oder Antwort.",
         "operationId": "post_person_persons_post",
         "requestBody": {
           "content": {
@@ -6085,9 +6104,69 @@
         ]
       }
     },
+    "/persons/{person_id}/consider-in-album": {
+      "put": {
+        "description": "Setzt die globale Markierung einer Person fuer den Auswahlvorschlag. Ein gezieltes UPDATE\nauf genau diese Zeile; eine unbekannte Person ergibt `404` vor jedem Schreiben. Kein\nFeedbackEvent, kein Neuaufbau-Ausloeser - die Wirkung tritt beim naechsten Lauf oder\nNeuaufbau ein.",
+        "operationId": "put_consider_in_album_persons__person_id__consider_in_album_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsiderInAlbumIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Put Consider In Album",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
     "/persons/{person_id}/references": {
       "post": {
-        "description": "Zeigt ein weiteres Gesicht einer Person und ordnet sie diesem Foto zugleich per Korrektur\nzu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht der anderen\nPerson gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der\nObergrenze gezeigter Gesichter wird nur benannt (`learned: false`), PhotoSort lernt dann\nnicht. Schreibt kein Nacharbeits-Ereignis.",
+        "description": "Zeigt ein weiteres Gesicht einer Person und ordnet sie diesem Foto zugleich per Korrektur\nzu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht einer\nanderen Person gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der\nObergrenze gezeigter Gesichter wird nur benannt (`learned: false`), PhotoSort lernt dann\nnicht. Schreibt kein Nacharbeits-Ereignis.",
         "operationId": "post_reference_persons__person_id__references_post",
         "parameters": [
           {
@@ -9399,7 +9478,7 @@
                 "minimum": 1,
                 "type": "integer"
               },
-              "maxItems": 2,
+              "maxItems": 100,
               "title": "Person Id",
               "type": "array"
             }
@@ -9585,7 +9664,7 @@
                 "minimum": 1,
                 "type": "integer"
               },
-              "maxItems": 2,
+              "maxItems": 100,
               "title": "Person Id",
               "type": "array"
             }

@@ -97,14 +97,19 @@ def filtered_photos_select(
         # damit kein Foto und ergibt eine LEERE Liste, ohne den Wert zu spiegeln.
         base = base.where(Photo.camera_id == camera_id)
     # UND-verknuepft: ein Foto muss JEDE genannte Person wirksam tragen - ueber das EINE
-    # Konstrukt der wirksamen Zuordnung, Korrektur vor Erkennung. Eine unbekannte Id trifft kein
-    # Foto und ergibt eine leere Liste.
+    # Konstrukt der wirksamen Zuordnung, Korrektur vor Erkennung. Die gruppierte Zaehlabfrage
+    # fuehrt unabhaengig von der Zahl der Personen genau eine Anweisung aus. Eine unbekannte Id
+    # trifft kein Foto und ergibt eine leere Liste.
     if person_ids:
+        wanted = sorted(set(person_ids))
         effective = effective_person_assignments()
-        for person_id in person_ids:
-            base = base.where(
-                Photo.id.in_(select(effective.c.photo_id).where(effective.c.person_id == person_id))
-            )
+        matching = (
+            select(effective.c.photo_id)
+            .where(effective.c.person_id.in_(wanted))
+            .group_by(effective.c.photo_id)
+            .having(func.count(func.distinct(effective.c.person_id)) == len(wanted))
+        )
+        base = base.where(Photo.id.in_(matching))
     if rating_status is RatingFilter.UNRATED:
         # "Unbewertet" ist KEINE ALBUMENTSCHEIDUNG, nicht "keine Zeile": da `favorite`
         # eine eigene Spalte ist, kann eine Zeile ohne jede Albumentscheidung existieren. Ueber
@@ -579,3 +584,6 @@ async def ranking_by_photo_id(
 # auseinander, und die kleinere entschiede still, welche Anfrage `422` statt `404` bekommt.
 # `api/cameras.py` fuehrt einen eigenen Wert.
 MAX_QUERY_POSITION = 1_000_000_000
+# Obergrenze der wiederholten `person_id`-Werte EINER Abfrage, auf die rohe Werteliste angewandt
+# (vor dem Deduplizieren): mehr als 100 Werte ergeben `422`.
+MAX_PERSON_FILTER_IDS = 100

@@ -2715,34 +2715,44 @@ async def test_criterion_scoring_run_phase_start_is_nullable_and_defaults_to_non
 # --- Personen ------------------------------------------------------------------------------------
 
 
-def _person(slot: int, name: str) -> Person:
-    return Person(slot=slot, name=name, name_key=name.casefold())
+def _person(name: str, *, consider_in_album: bool = False) -> Person:
+    return Person(
+        name=name,
+        name_key=name.casefold(),
+        consider_in_album=consider_in_album,
+    )
 
 
-async def test_a_third_slot_is_refused_by_the_check_constraint(db_session: AsyncSession) -> None:
-    """ "Hoechstens zwei" ist strukturell wahr: `slot IN (1, 2)` und `UNIQUE(slot)`."""
-    db_session.add(_person(3, "Dritte"))
-
-    with pytest.raises(IntegrityError):
-        await db_session.commit()
-
-
-async def test_a_slot_can_be_taken_only_once(db_session: AsyncSession) -> None:
-    db_session.add(_person(1, "Anna"))
+async def test_more_than_two_persons_are_allowed(db_session: AsyncSession) -> None:
+    db_session.add_all([_person("Anna"), _person("Berta"), _person("Clara")])
     await db_session.commit()
 
-    db_session.add(_person(1, "Berta"))
-    with pytest.raises(IntegrityError):
-        await db_session.commit()
+    assert len((await db_session.execute(select(Person))).scalars().all()) == 3
 
 
 async def test_a_name_key_can_be_taken_only_once(db_session: AsyncSession) -> None:
-    db_session.add(_person(1, "Anna"))
+    db_session.add(_person("Anna"))
     await db_session.commit()
 
-    db_session.add(Person(slot=2, name="ANNA", name_key="anna"))
+    db_session.add(Person(name="ANNA", name_key="anna"))
     with pytest.raises(IntegrityError):
         await db_session.commit()
+
+
+def test_the_person_tables_carry_person_id_indexes_and_the_marking_column() -> None:
+    assert {index.name for index in PersonReference.__table__.indexes} == {
+        "ix_person_references_person_id"
+    }
+    assert {index.name for index in PhotoPersonDetection.__table__.indexes} == {
+        "ix_photo_person_detections_person_id"
+    }
+    assert {index.name for index in PhotoPersonCorrection.__table__.indexes} == {
+        "ix_photo_person_corrections_person_id"
+    }
+    column = Person.__table__.c.consider_in_album
+    assert column.nullable is False
+    assert column.server_default is not None
+    assert "slot" not in Person.__table__.c
 
 
 _FACE_BOX_COLUMNS = {"face_box_x", "face_box_y", "face_box_width", "face_box_height"}
@@ -2815,7 +2825,9 @@ def test_the_person_constraints_carry_explicit_names() -> None:
         constraint.name for constraint in PhotoPersonCorrection.__table__.constraints
     }
 
-    assert {"ck_persons_slot", "uq_persons_slot", "uq_persons_name_key"} <= names
+    assert "uq_persons_name_key" in names
+    assert "ck_persons_slot" not in names
+    assert "uq_persons_slot" not in names
     assert {
         "uq_photo_person_correction_photo_person",
         "uq_photo_person_corrections_reference_id",
@@ -2834,7 +2846,7 @@ async def test_a_person_correction_is_unique_per_photo_and_person_without_the_us
     """Die zuletzt geschriebene Korrektur gilt fuer beide Nutzer - `user_id` ist Audit."""
     photo, user = await _make_photo_and_user(db_session)
     other = User(username="partnerin", password_hash="hashed-value")
-    person = _person(1, "Anna")
+    person = _person("Anna")
     db_session.add_all([other, person])
     await db_session.flush()
     db_session.add(
@@ -2856,7 +2868,7 @@ async def test_deleting_a_photo_takes_its_detection_and_correction_but_keeps_the
 ) -> None:
     """Ein beim Scan verschwundenes Foto nimmt Erkennung und Korrektur mit (ORM-Kaskade)."""
     photo, user = await _make_photo_and_user(db_session)
-    person = _person(1, "Anna")
+    person = _person("Anna")
     db_session.add(person)
     await db_session.flush()
     db_session.add_all(
