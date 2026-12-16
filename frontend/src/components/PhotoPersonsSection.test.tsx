@@ -12,8 +12,8 @@ import { makeQueryClient, withProviders } from '../test/render'
 
 vi.mock('../api/persons')
 
-const ANNA: PersonOut = { id: 7, name: 'Anna', reference_count: 2 }
-const BEN: PersonOut = { id: 8, name: 'Ben', reference_count: 1 }
+const ANNA: PersonOut = { id: 7, name: 'Anna', reference_count: 2, consider_in_album: false }
+const BEN: PersonOut = { id: 8, name: 'Ben', reference_count: 1, consider_in_album: false }
 
 function assignment(person: PersonOut, learned: boolean): FaceAssignmentOut {
   return {
@@ -72,24 +72,30 @@ beforeEach(() => {
 })
 
 describe('PhotoPersonsSection: Zeilen', () => {
-  it('zeigt je Person eine Zeile in der Reihenfolge von GET /persons, nie nach Zustand sortiert', async () => {
-    vi.mocked(personsApi.listPersons).mockResolvedValue([BEN, ANNA])
-
-    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
-
-    await screen.findByText('Ben')
-    expect(rows().map((row) => within(row).getByText(/^(Anna|Ben)$/).textContent)).toEqual([
-      'Ben',
-      'Anna',
-    ])
-  })
-
-  it('nennt die drei Zustände je Zeile als ein Wort', async () => {
+  it('zeigt nur die getragenen Personen, in der Reihenfolge von GET /persons', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([
       ANNA,
       BEN,
-      { id: 9, name: 'Cleo', reference_count: 1 },
+      { id: 9, name: 'Cleo', reference_count: 1, consider_in_album: false },
     ])
+
+    renderSection(
+      photo([
+        { person_id: 9, origin: 'recognized', face: null },
+        { person_id: 7, origin: 'corrected', face: null },
+      ]),
+    )
+
+    await screen.findByText('Cleo')
+    expect(rows().map((row) => within(row).getByText(/^(Anna|Ben|Cleo)$/).textContent)).toEqual([
+      'Anna',
+      'Cleo',
+    ])
+    expect(screen.queryByText('Ben')).toBeNull()
+  })
+
+  it('nennt die Herkunft je Zeile als ein Wort', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
 
     renderSection(
       photo([
@@ -98,17 +104,16 @@ describe('PhotoPersonsSection: Zeilen', () => {
       ]),
     )
 
-    await screen.findByText('Cleo')
-    const [anna, ben, cleo] = rows()
+    await screen.findByText('Ben')
+    const [anna, ben] = rows()
     expect(anna).toHaveAttribute('data-person-state', 'recognized')
     expect(within(anna).getByText('Erkannt')).toBeInTheDocument()
     expect(ben).toHaveAttribute('data-person-state', 'corrected')
     expect(within(ben).getByText('Von Hand zugeordnet')).toBeInTheDocument()
-    expect(cleo).toHaveAttribute('data-person-state', 'unassigned')
-    expect(within(cleo).getByText('Nicht zugeordnet')).toBeInTheDocument()
+    expect(screen.queryByText('Nicht zugeordnet')).toBeNull()
   })
 
-  it('sendet "Ergänzen" als applies=true und "Entfernen" als applies=false', async () => {
+  it('sendet "Entfernen" als applies=false und "Person ergänzen" als applies=true', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
     vi.mocked(personsApi.setPhotoPerson).mockResolvedValue([])
     const user = userEvent.setup()
@@ -116,11 +121,33 @@ describe('PhotoPersonsSection: Zeilen', () => {
     renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }], 5))
 
     await user.click(await screen.findByRole('button', { name: 'Entfernen: Anna' }))
+    await user.click(screen.getByRole('button', { name: 'Person ergänzen' }))
     await user.click(screen.getByRole('button', { name: 'Ergänzen: Ben' }))
 
     await waitFor(() => expect(personsApi.setPhotoPerson).toHaveBeenCalledTimes(2))
     expect(personsApi.setPhotoPerson).toHaveBeenNthCalledWith(1, 5, 7, false)
     expect(personsApi.setPhotoPerson).toHaveBeenNthCalledWith(2, 5, 8, true)
+  })
+
+  it('bietet unter "Person ergänzen" nur die fehlenden Personen an und gibt den Fokus zurück', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    vi.mocked(personsApi.setPhotoPerson).mockResolvedValue([
+      { person_id: 7, origin: 'corrected', face: null },
+      { person_id: 8, origin: 'corrected', face: null },
+    ])
+    const user = userEvent.setup()
+
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }], 5))
+
+    const trigger = await screen.findByRole('button', { name: 'Person ergänzen' })
+    await user.click(trigger)
+    const picker = screen.getByRole('group', { name: 'Person ergänzen' })
+    expect(within(picker).queryByRole('button', { name: 'Ergänzen: Anna' })).toBeNull()
+    expect(within(picker).queryByRole('button', { name: 'Neue Person…' })).toBeNull()
+    await user.click(within(picker).getByRole('button', { name: 'Ergänzen: Ben' }))
+
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Person ergänzen' })).toBeNull())
+    expect(trigger).toHaveFocus()
   })
 
   it('sperrt während der Anfrage nur die eigene Zeile', async () => {
@@ -129,16 +156,19 @@ describe('PhotoPersonsSection: Zeilen', () => {
     vi.mocked(personsApi.setPhotoPerson).mockReturnValue(pending.promise)
     const user = userEvent.setup()
 
-    renderSection()
-
-    await user.click(await screen.findByRole('button', { name: 'Ergänzen: Anna' }))
-
-    expect(screen.getByRole('button', { name: 'Ergänzen: Anna' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Ergänzen: Ben' })).toBeEnabled()
-    pending.resolve([{ person_id: 7, origin: 'corrected', face: null }])
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Ergänzen: Anna' })).toBeEnabled(),
+    renderSection(
+      photo([
+        { person_id: 7, origin: 'recognized', face: null },
+        { person_id: 8, origin: 'recognized', face: null },
+      ]),
     )
+
+    await user.click(await screen.findByRole('button', { name: 'Entfernen: Anna' }))
+
+    expect(screen.getByRole('button', { name: 'Entfernen: Anna' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Entfernen: Ben' })).toBeEnabled()
+    pending.resolve([{ person_id: 8, origin: 'recognized', face: null }])
+    await waitFor(() => expect(personsApi.setPhotoPerson).toHaveBeenCalledTimes(1))
   })
 
   it('zeigt einen Fehler mit dem wörtlichen detail, ohne "Erneut versuchen"', async () => {
@@ -148,9 +178,9 @@ describe('PhotoPersonsSection: Zeilen', () => {
     )
     const user = userEvent.setup()
 
-    renderSection()
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
 
-    await user.click(await screen.findByRole('button', { name: 'Ergänzen: Anna' }))
+    await user.click(await screen.findByRole('button', { name: 'Entfernen: Anna' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Die Zuordnung ist ungültig.')
@@ -159,7 +189,8 @@ describe('PhotoPersonsSection: Zeilen', () => {
   })
 
   it('lädt bei 404 (Person inzwischen entfernt) die Personenliste neu', async () => {
-    vi.mocked(personsApi.listPersons).mockResolvedValueOnce([ANNA]).mockResolvedValue([])
+    const reload = deferred<PersonOut[]>()
+    vi.mocked(personsApi.listPersons).mockResolvedValueOnce([ANNA]).mockReturnValue(reload.promise)
     vi.mocked(personsApi.setPhotoPerson).mockRejectedValue(
       new ApiError(404, 'Person nicht gefunden.'),
     )
@@ -167,22 +198,38 @@ describe('PhotoPersonsSection: Zeilen', () => {
 
     renderSection()
 
-    await user.click(await screen.findByRole('button', { name: 'Ergänzen: Anna' }))
+    await user.click(await screen.findByRole('button', { name: 'Person ergänzen' }))
+    await user.click(screen.getByRole('button', { name: 'Ergänzen: Anna' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Person nicht gefunden.')
     await waitFor(() => expect(personsApi.listPersons).toHaveBeenCalledTimes(2))
+    reload.resolve([])
     expect(await screen.findByText('Noch keine Person festgelegt.')).toBeInTheDocument()
   })
 
   it('rendert einen Namen mit Markup als reinen Text', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([
-      { id: 7, name: '<b>Anna</b>', reference_count: 1 },
+      { id: 7, name: '<b>Anna</b>', reference_count: 1, consider_in_album: false },
     ])
 
-    renderSection()
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
 
     expect(await screen.findByText('<b>Anna</b>')).toBeInTheDocument()
     expect(section().querySelector('b')).toBeNull()
+  })
+
+  it('nennt ein Foto ohne Person ruhig und lässt "Person ergänzen" weg, wenn nichts offen ist', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA])
+
+    const { unmount } = renderSection()
+    expect(
+      await screen.findByText('Diesem Foto ist noch keine Person zugeordnet.'),
+    ).toBeInTheDocument()
+    unmount()
+
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
+    await screen.findByText('Anna')
+    expect(screen.queryByRole('button', { name: 'Person ergänzen' })).toBeNull()
   })
 })
 
@@ -206,7 +253,9 @@ describe('PhotoPersonsSection: Zustände', () => {
     const alert = await screen.findByRole('alert')
     expect(screen.queryByRole('button', { name: 'Gesicht zeigen' })).toBeNull()
     await user.click(within(alert).getByRole('button', { name: 'Erneut versuchen' }))
-    expect(await screen.findByText('Anna')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Diesem Foto ist noch keine Person zugeordnet.'),
+    ).toBeInTheDocument()
   })
 
   it('zeigt ohne festgelegte Person den Satz und darunter die Gesichterwahl', async () => {
@@ -266,7 +315,7 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
 
     renderSection(photo([], 5))
 
-    await screen.findByText('Anna')
+    await screen.findByText('Diesem Foto ist noch keine Person zugeordnet.')
     expect(trigger()).toHaveAttribute('aria-expanded', 'false')
     expect(personsApi.listFaces).not.toHaveBeenCalled()
     await user.click(trigger())
@@ -300,6 +349,28 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
     expect(screen.queryByRole('group', { name: 'Wer ist das?' })).toBeNull()
   })
 
+  it('hält höchstens ein Auswahl-Element offen: Gesichterwahl schließt "Person ergänzen" und umgekehrt', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    const user = userEvent.setup()
+
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
+    await user.click(await screen.findByRole('button', { name: 'Person ergänzen' }))
+    expect(screen.getByRole('group', { name: 'Person ergänzen' })).toBeInTheDocument()
+
+    await openAndPick(user)
+    expect(screen.getByRole('group', { name: 'Wer ist das?' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Person ergänzen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Person ergänzen' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Person ergänzen' }))
+    expect(screen.getByRole('group', { name: 'Person ergänzen' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Wer ist das?' })).toBeNull()
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('gibt beim Zuklappen jede Blob-URL frei', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA])
     const user = userEvent.setup()
@@ -314,17 +385,24 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
     expect(screen.queryByRole('button', { name: 'Gesicht 1 von 2' })).toBeNull()
   })
 
-  it('bietet das Namensformular nur bei weniger als zwei Personen an', async () => {
-    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+  it('bietet alle Personen und "Neue Person…" an, unabhängig von ihrer Zahl', async () => {
+    const many = Array.from({ length: 31 }, (_, index) => ({
+      id: index + 1,
+      name: `Person ${String(index + 1)}`,
+      reference_count: 1,
+      consider_in_album: false,
+    }))
+    vi.mocked(personsApi.listPersons).mockResolvedValue(many)
     const user = userEvent.setup()
 
     renderSection()
     await openAndPick(user)
 
     const group = screen.getByRole('group', { name: 'Wer ist das?' })
-    expect(within(group).getByRole('button', { name: 'Anna' })).toBeInTheDocument()
-    expect(within(group).getByRole('button', { name: 'Ben' })).toBeInTheDocument()
+    expect(within(group).getAllByRole('button', { name: /^Zuordnen: / })).toHaveLength(31)
     expect(within(group).queryByLabelText('Name der neuen Person')).toBeNull()
+    await user.click(within(group).getByRole('button', { name: 'Neue Person…' }))
+    expect(within(group).getByLabelText('Name der neuen Person')).toHaveFocus()
   })
 
   it('sperrt "Festlegen" bei getrimmt leerem Namen und sendet mit Enter ab', async () => {
@@ -360,7 +438,7 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
     await openAndPick(user)
     await user.click(
       within(screen.getByRole('group', { name: 'Wer ist das?' })).getByRole('button', {
-        name: 'Anna',
+        name: 'Zuordnen: Anna',
       }),
     )
 
@@ -393,6 +471,10 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
       const user = userEvent.setup()
       renderSection()
       await openAndPick(user)
+      const newPerson = screen.queryByRole('button', { name: 'Neue Person…' })
+      if (newPerson !== null) {
+        await user.click(newPerson)
+      }
       return user
     }
 
@@ -428,29 +510,13 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
       )
     })
 
-    it('lädt bei "schon zwei Personen" die Liste neu, und das Formular verschwindet', async () => {
-      const user = await refuse(409, personsApi.PERSON_REFUSALS.limitReached, [ANNA])
-      vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
-
-      await user.type(screen.getByLabelText('Name der neuen Person'), 'Cleo')
-      await user.click(screen.getByRole('button', { name: 'Festlegen' }))
-
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        personsApi.PERSON_REFUSALS.limitReached,
-      )
-      await waitFor(() => expect(screen.queryByLabelText('Name der neuen Person')).toBeNull())
-      expect(screen.getByRole('button', { name: 'Gesicht 2 von 2' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      )
-    })
-
     it('lädt bei "kein Gesicht an diesem Index" die Gesichter neu und hebt die Wahl auf', async () => {
       const user = await refuse(409, personsApi.PERSON_REFUSALS.faceNotFound, [ANNA])
+      await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
 
       await user.click(
         within(screen.getByRole('group', { name: 'Wer ist das?' })).getByRole('button', {
-          name: 'Anna',
+          name: 'Zuordnen: Anna',
         }),
       )
 
@@ -465,14 +531,18 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
       )
     })
 
-    it('zeigt bei "gleicht der anderen Person" nur die Meldung', async () => {
-      const user = await refuse(409, 'Dieses Gesicht gleicht der anderen Person.', [ANNA])
+    it('zeigt bei "gleicht einer anderen Person" nur die Meldung', async () => {
+      const user = await refuse(
+        409,
+        'Dieses Gesicht gleicht einer anderen Person und wird deshalb nicht übernommen.',
+        [ANNA],
+      )
 
       await user.type(screen.getByLabelText('Name der neuen Person'), 'Cleo')
       await user.click(screen.getByRole('button', { name: 'Festlegen' }))
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Dieses Gesicht gleicht der anderen Person.',
+        'Dieses Gesicht gleicht einer anderen Person und wird deshalb nicht übernommen.',
       )
       expect(screen.getByLabelText('Name der neuen Person')).not.toHaveAttribute(
         'aria-invalid',
@@ -515,7 +585,7 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
         ),
       ).toBeInTheDocument()
       expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.getByRole('button', { name: 'Ergänzen: Anna' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Person ergänzen' })).toBeEnabled()
     })
 
     it('nennt eine fehlende Vorschau (404 "Bild wird noch verarbeitet.") ruhig, ohne Alert', async () => {
@@ -625,7 +695,7 @@ describe('PhotoPersonsSection: gebundenes Gesicht (Spec 0551)', () => {
     await user.click(await screen.findByRole('button', { name: 'Gesicht 1 von 1' }))
     await user.click(
       within(screen.getByRole('group', { name: 'Wer ist das?' })).getByRole('button', {
-        name: 'Anna',
+        name: 'Zuordnen: Anna',
       }),
     )
 
@@ -653,7 +723,7 @@ describe('PhotoPersonsSection: gebundenes Gesicht (Spec 0551)', () => {
     await user.click(await screen.findByRole('button', { name: 'Gesicht 1 von 1' }))
     await user.click(
       within(screen.getByRole('group', { name: 'Wer ist das?' })).getByRole('button', {
-        name: 'Anna',
+        name: 'Zuordnen: Anna',
       }),
     )
 

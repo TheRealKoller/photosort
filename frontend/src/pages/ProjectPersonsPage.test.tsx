@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { Route, Routes, useLocation, useNavigate } from 'react-router'
 import type { Location, NavigateFunction } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../api/client'
 import * as motifsApi from '../api/motifs'
@@ -14,13 +14,14 @@ import { MOTIF_SET } from '../test/motifSetFixture'
 import { ProjectPersonsPage } from './ProjectPersonsPage'
 import { makeQueryClient, withProviders } from '../test/render'
 import { makePhoto } from '../test/fixtures'
+import { installIntersectionObserver } from '../test/observers'
 
 vi.mock('../api/persons')
 vi.mock('../api/photos')
 vi.mock('../api/motifs')
 
-const ANNA = { id: 7, name: 'Anna' } as PersonOut
-const BEN = { id: 8, name: 'Ben' } as PersonOut
+const ANNA: PersonOut = { id: 7, name: 'Anna', reference_count: 1, consider_in_album: false }
+const BEN: PersonOut = { id: 8, name: 'Ben', reference_count: 1, consider_in_album: false }
 const CROP = btoa('\xff\xd8\xff\xe0einfarbig')
 
 function photo(id: number, personIds: number[]): PhotoOut {
@@ -89,6 +90,10 @@ function renderPage() {
   return { queryClient }
 }
 
+function groupSelect(): HTMLSelectElement {
+  return screen.getByRole('combobox', { name: 'Zu Gruppe springen' })
+}
+
 function groupHeadings(): string[] {
   return screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent ?? '')
 }
@@ -109,13 +114,18 @@ beforeEach(() => {
 })
 
 describe('ProjectPersonsPage - Zustände', () => {
-  it('zeigt Platzhalter, solange die Personen laden', () => {
+  it('zeigt Platzhalter, solange die Personen laden, und "Ohne Namen" ist schon erreichbar', async () => {
+    const user = userEvent.setup()
     vi.mocked(personsApi.listPersons).mockReturnValue(new Promise(() => {}))
     renderPage()
 
     expect(screen.getByRole('heading', { level: 1, name: 'Personen' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Zu Gruppe springen' })).toBeNull()
     expect(screen.getByText('Personen werden geladen…')).toHaveAttribute('role', 'status')
-    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument()
+    // Nur "Ohne Namen" steht schon, und der Weg dorthin hängt nicht an den Personen.
+    expect(groupHeadings()).toEqual(['Ohne Namen'])
+    await user.click(screen.getByRole('button', { name: 'Ohne Namen' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Ohne Namen' })).toHaveFocus()
   })
 
   it('zeigt beim Ladefehler der Personen nur den Alert mit "Erneut versuchen"', async () => {
@@ -129,7 +139,7 @@ describe('ProjectPersonsPage - Zustände', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Die Personen konnten nicht geladen werden.',
     )
-    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument()
+    expect(groupHeadings()).toEqual(['Ohne Namen'])
 
     await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     expect(await screen.findByRole('heading', { level: 2, name: 'Anna' })).toBeInTheDocument()
@@ -141,11 +151,12 @@ describe('ProjectPersonsPage - Zustände', () => {
 
     expect(
       await screen.findByText(
-        'Noch keine Person festgelegt. Wähle bei einem Gesicht unter „Ohne Namen“ „Neue Person…“, um sie festzulegen.',
+        'Noch keine Person festgelegt. Wähle bei einem Gesicht unter „Ohne Namen“ „Person wählen“ und dann „Neue Person…“, um sie festzulegen.',
       ),
     ).toBeInTheDocument()
     expect(groupHeadings()).toEqual(['Ohne Namen'])
-    expect(screen.queryByRole('navigation', { name: 'Gruppen' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Zu Gruppe springen' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ohne Namen' })).not.toBeInTheDocument()
   })
 
   it('meldet ein unbekanntes Projekt', async () => {
@@ -169,8 +180,20 @@ describe('ProjectPersonsPage - Gruppen', () => {
 
     await screen.findByText('p1.jpg')
     expect(groupHeadings()).toEqual(['Ben', 'Anna', 'Ohne Namen'])
-    const jumps = within(screen.getByRole('navigation', { name: 'Gruppen' })).getAllByRole('link')
-    expect(jumps.map((link) => link.textContent)).toEqual(['Ben', 'Anna', 'Ohne Namen'])
+    const options = within(groupSelect()).getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Zu Gruppe springen…',
+      'Ben',
+      'Anna',
+      'Ohne Namen',
+    ])
+    expect(options.map((option) => option.getAttribute('value'))).toEqual([
+      '',
+      '8',
+      '7',
+      'ohne-namen',
+    ])
+    expect(groupSelect()).toHaveValue('')
   })
 
   it('rendert die Personengruppen, ohne auf die Gesichtssuche zu warten', async () => {
@@ -189,9 +212,22 @@ describe('ProjectPersonsPage - Gruppen', () => {
     photosFor({ [ANNA.id]: [] })
     renderPage()
 
-    const nav = await screen.findByRole('navigation', { name: 'Gruppen' })
-    await user.click(within(nav).getByRole('link', { name: 'Ohne Namen' }))
+    await screen.findByRole('heading', { level: 2, name: 'Anna' })
+    await user.selectOptions(groupSelect(), 'Ohne Namen')
 
+    expect(screen.getByRole('heading', { level: 2, name: 'Ohne Namen' })).toHaveFocus()
+    expect(groupSelect()).toHaveValue('')
+    expect(probe.location).toMatchObject({ pathname: '/projects/3/persons', hash: '' })
+
+    await user.selectOptions(groupSelect(), 'Anna')
+    expect(screen.getByRole('heading', { level: 2, name: 'Anna' })).toHaveFocus()
+    expect(screen.getByRole('heading', { level: 2, name: 'Anna' })).toHaveAttribute(
+      'id',
+      'person-7',
+    )
+    expect(groupSelect()).toHaveValue('')
+
+    await user.click(screen.getByRole('button', { name: 'Ohne Namen' }))
     expect(screen.getByRole('heading', { level: 2, name: 'Ohne Namen' })).toHaveFocus()
     expect(probe.location).toMatchObject({ pathname: '/projects/3/persons', hash: '' })
   })
@@ -201,6 +237,8 @@ describe('ProjectPersonsPage - Gruppen', () => {
     photosFor({ [ANNA.id]: [], [BEN.id]: [] })
     vi.mocked(personsApi.listUnnamedFaces).mockResolvedValue(unnamedPage([[4, 0]]))
     const { queryClient } = renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Person wählen' }))
     await screen.findByRole('button', { name: 'Zuordnen: Ben' })
 
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA])
@@ -209,14 +247,18 @@ describe('ProjectPersonsPage - Gruppen', () => {
     })
 
     await waitFor(() => expect(groupHeadings()).toEqual(['Anna', 'Ohne Namen']))
-    const nav = screen.getByRole('navigation', { name: 'Gruppen' })
-    expect(within(nav).queryByRole('link', { name: 'Ben' })).not.toBeInTheDocument()
+    expect(within(groupSelect()).queryByRole('option', { name: 'Ben' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Zuordnen: Ben' })).not.toBeInTheDocument()
   })
 
   it('rendert einen Namen mit Markup an jeder Stelle als Text', async () => {
     const user = userEvent.setup()
-    const tricky = { id: 9, name: '<b>Eva</b>' } as PersonOut
+    const tricky: PersonOut = {
+      id: 9,
+      name: '<b>Eva</b>',
+      reference_count: 1,
+      consider_in_album: false,
+    }
     vi.mocked(personsApi.listPersons).mockResolvedValue([tricky])
     photosFor({ [tricky.id]: [] })
     vi.mocked(personsApi.listUnnamedFaces).mockResolvedValue(
@@ -233,9 +275,9 @@ describe('ProjectPersonsPage - Gruppen', () => {
     renderPage()
 
     expect(await screen.findByRole('heading', { level: 2, name: '<b>Eva</b>' })).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Gruppen' })
-    expect(within(nav).getByRole('link', { name: '<b>Eva</b>' })).toBeInTheDocument()
-    await user.click(screen.getAllByRole('button', { name: 'Zuordnen: <b>Eva</b>' })[0])
+    expect(within(groupSelect()).getByRole('option', { name: '<b>Eva</b>' })).toHaveValue('9')
+    await user.click(screen.getAllByRole('button', { name: 'Person wählen' })[0])
+    await user.click(screen.getByRole('button', { name: 'Zuordnen: <b>Eva</b>' }))
 
     expect(await screen.findByText('Gesicht als <b>Eva</b> gezeigt.')).toBeInTheDocument()
     expect(document.querySelector('b')).toBeNull()
@@ -278,5 +320,70 @@ describe('ProjectPersonsPage - Großansicht', () => {
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getAllByText('p2.jpg').length).toBeGreaterThan(0)
+  })
+})
+
+describe('ProjectPersonsPage - Gruppen laden erst bei Sichtbarkeit (Spec 0689)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('fragt beim Öffnen mit 30 Personen keine Fotoliste ab, erst die sichtbare oder angesprungene', async () => {
+    const user = userEvent.setup()
+    const observer = installIntersectionObserver()
+    const many: PersonOut[] = Array.from({ length: 30 }, (_, index) => ({
+      id: index + 1,
+      name: `Person ${String(index + 1)}`,
+      reference_count: 1,
+      consider_in_album: false,
+    }))
+    vi.mocked(personsApi.listPersons).mockResolvedValue(many)
+    photosFor({ 12: [photo(1, [12])] })
+    renderPage()
+
+    await waitFor(() => expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(31))
+    expect(photosApi.listPhotos).not.toHaveBeenCalled()
+
+    await user.selectOptions(groupSelect(), 'Person 12')
+    await waitFor(() => expect(photosApi.listPhotos).toHaveBeenCalledTimes(1))
+    expect(photosApi.listPhotos).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ personIds: [12] }),
+    )
+    expect(await screen.findByText('p1.jpg')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Person 12' })).toHaveFocus()
+
+    observer.setIntersecting(true)
+    await waitFor(() => expect(photosApi.listPhotos).toHaveBeenCalledTimes(30))
+  })
+})
+
+describe('ProjectPersonsPage - Großansicht nach erneutem Einhängen (Spec 0689)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('hält eine gespeicherte Großansicht offen, auch wenn ihre Gruppe noch nicht sichtbar war', async () => {
+    installIntersectionObserver()
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    photosFor({ [ANNA.id]: [photo(1, [ANNA.id])], [BEN.id]: [photo(2, [BEN.id])] })
+    render(
+      withProviders(
+        <>
+          <Routes>
+            <Route path="/projects/:projectId/persons" element={<ProjectPersonsPage />} />
+          </Routes>
+          <Probe />
+        </>,
+        {
+          queryClient: makeQueryClient(),
+          initialEntries: [{ pathname: '/projects/3/persons', state: { grossansicht: 2 } }],
+        },
+      ),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByText('p2.jpg').length).toBeGreaterThan(0)
+    expect(probe.location?.state).toEqual({ grossansicht: 2 })
   })
 })

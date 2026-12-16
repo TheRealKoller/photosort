@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import math
+import random
 
 import pytest
 
@@ -169,6 +170,75 @@ class TestOneToOne:
         )
         assert forward == {P: 0, Q: 1}
         assert {person: len(faces) - 1 - index for person, index in backward.items()} == forward
+
+
+def _pairwise_oracle(faces: list[dict[int, float]]) -> dict[int, int]:
+    """Die Regel aus Spec 0292 paarweise ausgeschrieben: Kandidat einer Person ist ein Gesicht,
+    wenn sie die Annahmeschwelle erreicht und JEDE andere Person um den Abstand uebertrifft; eine
+    NaN-Aehnlichkeit macht das Gesicht unbrauchbar. Erkannt ist eine Person mit genau einem
+    Kandidaten."""
+    candidates: dict[int, list[int]] = {}
+    for index, face in enumerate(faces):
+        if any(math.isnan(value) for value in face.values()):
+            continue
+        for person, value in face.items():
+            others = [other for key, other in face.items() if key != person]
+            if value >= _accept() and all(value - other >= _margin() for other in others):
+                candidates.setdefault(person, []).append(index)
+    return {person: found[0] for person, found in sorted(candidates.items()) if len(found) == 1}
+
+
+class TestManyPersons:
+    """Spec 0689: Die Top-1/Top-2-Regel ist fuer beliebig viele Personen dieselbe Entscheidung
+    wie der paarweise Vergleich gegen jede andere Person."""
+
+    @pytest.mark.parametrize("persons", [3, 30])
+    @pytest.mark.parametrize("seed", range(20))
+    def test_the_rule_equals_the_pairwise_oracle(self, persons: int, seed: int) -> None:
+        rng = random.Random(seed * 1000 + persons)
+        # Dyadische Werte: Differenzen und Vergleiche sind exakt, Gleichstaende kommen vor.
+        steps = [step / 16 for step in range(17)]
+        faces = [
+            {person: rng.choice(steps) for person in range(1, persons + 1)}
+            for _face in range(rng.randint(0, 6))
+        ]
+        if faces and seed % 4 == 0:
+            faces[0][rng.randint(1, persons)] = math.nan
+
+        assert decide_assignments(faces) == _pairwise_oracle(faces)
+
+    def test_the_second_best_not_the_first_other_person_sets_the_margin(self) -> None:
+        third = 3
+        close = math.nextafter(1.0 - _margin(), 1.0)
+
+        assert decide_assignments([{P: 1.0, Q: 0.0, third: close}]) == {}
+        assert decide_assignments([{P: 1.0, Q: 0.0, third: 1.0 - _margin()}]) == {P: 0}
+
+    def test_a_tie_at_the_top_among_three_names_nobody(self) -> None:
+        assert decide_assignments([{P: 0.0, Q: 1.0, 3: 1.0}]) == {}
+
+    def test_a_nan_for_any_of_thirty_persons_makes_the_face_unusable(self) -> None:
+        face = {person: 0.0 for person in range(1, 31)}
+        face[P] = 1.0
+        assert decide_assignments([face]) == {P: 0}
+        face[17] = math.nan
+        assert decide_assignments([face]) == {}
+
+    def test_the_order_of_thirty_persons_does_not_matter(self) -> None:
+        rng = random.Random(7)
+        faces = [
+            {person: rng.choice([0.0, 0.25, 0.5, 1.0]) for person in range(1, 31)}
+            for _face in range(5)
+        ]
+        expected = decide_assignments(faces)
+        for _round in range(5):
+            shuffled = []
+            for face in faces:
+                items = list(face.items())
+                rng.shuffle(items)
+                shuffled.append(dict(items))
+            assert decide_assignments(shuffled) == expected
+            assert list(decide_assignments(shuffled)) == sorted(expected)
 
 
 class TestTighteningIsNotMonotone:

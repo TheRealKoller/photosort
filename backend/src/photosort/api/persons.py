@@ -1,4 +1,4 @@
-"""Die acht Endpunkte der Personen.
+"""Die neun Endpunkte der Personen.
 
 SICHERHEIT:
 * Der Router traegt `dependencies=[Depends(get_current_user)]`; jeder Endpunkt ist
@@ -32,7 +32,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi import Path as PathParam
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -57,7 +57,6 @@ from photosort.persons import (
     DuplicatePersonName,
     FaceNotFound,
     PersonAssignment,
-    PersonLimitReached,
     PersonNotFound,
     PersonRefusal,
     assign_face,
@@ -69,6 +68,7 @@ from photosort.persons import (
     load_effective_persons,
     person_name_key,
     refuse_if_face_on_photo,
+    set_consider_in_album,
     set_correction,
 )
 from photosort.thumbnails import variant_path
@@ -92,11 +92,12 @@ _PhotoId = Annotated[int, PathParam(ge=1, le=MAX_ID)]
 _ProjectId = Annotated[int, PathParam(ge=1, le=MAX_ID)]
 _FaceIndex = Annotated[int, PathParam(ge=0, lt=MAX_FACES_PER_PHOTO)]
 
-# SCHREIBSPERRE: Alle vier schreibenden Personen-Endpunkte (Festlegen, Zeigen, PUT der Korrektur,
-# Entfernen der Person) pruefen, schreiben und committen nacheinander unter dieser prozessweiten
-# Sperre. Ohne sie gaeben zwei gleichzeitige Zuordnungen dasselbe Gesicht zwei Personen, legten
-# eine Referenz ueber `MAX_REFERENCES_PER_PERSON` hinaus an oder verwaisten eine Referenz, die
-# danach nicht mehr zuruecknehmbar ist. `detect`/`embed` laufen NIE darunter.
+# SCHREIBSPERRE: Alle fuenf schreibenden Personen-Endpunkte (Festlegen, Zeigen, PUT der Korrektur,
+# Entfernen der Person, Markierung im Album) pruefen, schreiben und committen nacheinander unter
+# dieser prozessweiten Sperre. Ohne sie gaeben zwei gleichzeitige Zuordnungen dasselbe Gesicht
+# zwei Personen, legten eine Referenz ueber `MAX_REFERENCES_PER_PERSON` hinaus an oder
+# verwaisten eine Referenz, die danach nicht mehr zuruecknehmbar ist. `detect`/`embed` laufen NIE
+# darunter.
 # VORAUSSETZUNG: genau ein API-Prozess (`uvicorn` ohne `--workers`, ohne `WEB_CONCURRENCY`; ein
 # Waechter in `tests/test_api_persons.py` liest Dockerfile und Compose-Dateien). Mit mehr als einem
 # Prozess muss die Sperre in die Datenbank.
@@ -107,6 +108,7 @@ class PersonOut(BaseModel):
     id: int
     name: str
     reference_count: int
+    consider_in_album: bool
 
 
 class PersonCreateIn(BaseModel):
@@ -129,6 +131,12 @@ class PersonCorrectionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     applies: bool
+
+
+class ConsiderInAlbumIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    consider_in_album: StrictBool
 
 
 class FaceBoxOut(BaseModel):
@@ -282,7 +290,12 @@ async def on_model_thread[T](executor: Executor, call: object, *args: object) ->
 async def _summary(session: AsyncSession, person_id: int) -> PersonOut:
     for entry in await list_persons(session, model_key=MODEL_KEY):
         if entry.id == person_id:
-            return PersonOut(id=entry.id, name=entry.name, reference_count=entry.reference_count)
+            return PersonOut(
+                id=entry.id,
+                name=entry.name,
+                reference_count=entry.reference_count,
+                consider_in_album=entry.consider_in_album,
+            )
     raise _refusal(PersonNotFound())
 
 
@@ -310,10 +323,16 @@ async def _release_connection(session: AsyncSession) -> None:
 
 @router.get("/persons", response_model=list[PersonOut])
 async def get_persons(session: AsyncSession = Depends(get_session)) -> list[PersonOut]:
-    """Die festgelegten Personen nach Slot. `reference_count` zaehlt nur gezeigte Gesichter des
-    aktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht erkannt."""
+    """Die festgelegten Personen in `Person.id`-Reihenfolge. `reference_count` zaehlt nur gezeigte
+    Gesichter des aktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht
+    erkannt."""
     return [
-        PersonOut(id=entry.id, name=entry.name, reference_count=entry.reference_count)
+        PersonOut(
+            id=entry.id,
+            name=entry.name,
+            reference_count=entry.reference_count,
+            consider_in_album=entry.consider_in_album,
+        )
         for entry in await list_persons(session, model_key=MODEL_KEY)
     ]
 
@@ -328,8 +347,8 @@ async def post_person(
 ) -> FaceAssignmentOut:
     """Legt eine Person NUR zusammen mit ihrer ersten Referenz an - dem Gesicht unter
     `face_index` auf der Display-Variante des Fotos - und ordnet ihr dieses Gesicht auf dem Foto per
-    Korrektur zu. Hoechstens zwei Personen, kein Name doppelt (nach NFC und `casefold`); ein
-    gleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht der
+    Korrektur zu. Beliebig viele Personen, kein Name doppelt (nach NFC und `casefold`); ein
+    gleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht einer
     anderen Person gleicht oder ihr auf diesem Foto schon gehoert. Keine Zahl, keine Schwelle in
     Eingabe oder Antwort."""
     try:
@@ -371,8 +390,6 @@ async def post_person(
 async def _conflict_after_integrity_error(session: AsyncSession, name: str) -> PersonRefusal:
     """Nennt nach einem Constraint-Treffer die fachliche Ursache, frisch gelesen."""
     persons = await list_persons(session, model_key=MODEL_KEY)
-    if len(persons) >= 2:
-        return PersonLimitReached()
     if any(person_name_key(entry.name) == person_name_key(name) for entry in persons):
         return DuplicatePersonName()
     return ConcurrentPersonChange()
@@ -392,8 +409,8 @@ async def post_reference(
     analyzer: FaceAnalyzerLike = Depends(get_face_analyzer),
 ) -> FaceAssignmentOut:
     """Zeigt ein weiteres Gesicht einer Person und ordnet sie diesem Foto zugleich per Korrektur
-    zu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht der anderen
-    Person gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der
+    zu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht einer
+    anderen Person gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der
     Obergrenze gezeigter Gesichter wird nur benannt (`learned: false`), PhotoSort lernt dann
     nicht. Schreibt kein Nacharbeits-Ereignis."""
     user_id = current_user.id
@@ -446,6 +463,25 @@ async def remove_person(
             raise _refusal(PersonNotFound())
         await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/persons/{person_id}/consider-in-album", response_model=PersonOut)
+async def put_consider_in_album(
+    person_id: _PersonId,
+    body: ConsiderInAlbumIn,
+    session: AsyncSession = Depends(get_session),
+) -> PersonOut:
+    """Setzt die globale Markierung einer Person fuer den Auswahlvorschlag. Ein gezieltes UPDATE
+    auf genau diese Zeile; eine unbekannte Person ergibt `404` vor jedem Schreiben. Kein
+    FeedbackEvent, kein Neuaufbau-Ausloeser - die Wirkung tritt beim naechsten Lauf oder
+    Neuaufbau ein."""
+    await _release_connection(session)
+    async with person_write_lock:
+        if not await set_consider_in_album(session, person_id, body.consider_in_album):
+            await session.rollback()
+            raise _refusal(PersonNotFound())
+        await session.commit()
+    return await _summary(session, person_id=person_id)
 
 
 @router.get("/photos/{photo_id}/faces", response_model=list[FaceOut])

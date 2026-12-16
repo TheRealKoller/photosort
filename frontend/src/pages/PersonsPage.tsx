@@ -8,9 +8,15 @@ import { Button } from '../components/ui/button'
 import { Dialog } from '../components/ui/dialog'
 import { Input } from '../components/ui/input'
 import { Skeleton } from '../components/ui/skeleton'
-import { useDeletePersonMutation, usePersonsQuery } from '../hooks/usePersons'
+import { Switch } from '../components/ui/switch'
+import {
+  useDeletePersonMutation,
+  usePersonsQuery,
+  useSetConsiderInAlbumMutation,
+} from '../hooks/usePersons'
 
 const SKELETON_CARD_COUNT = 2
+const MARKING_ERROR = 'Die Markierung konnte nicht gespeichert werden.'
 
 function referenceCountText(count: number): string {
   if (count === 0) {
@@ -107,9 +113,58 @@ function RemovePersonDialog({ person, onClose, onRemoved }: RemovePersonDialogPr
   )
 }
 
+function PersonCard({ person }: { person: PersonOut }) {
+  const labelId = useId()
+  const mutation = useSetConsiderInAlbumMutation()
+  const [checked, setChecked] = useState(person.consider_in_album)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!pending) {
+      setChecked(person.consider_in_album)
+    }
+  }, [person.consider_in_album, pending])
+
+  async function toggle(next: boolean): Promise<void> {
+    if (pending) {
+      return
+    }
+    setPending(true)
+    setError(null)
+    try {
+      const updated = await mutation.mutateAsync({ personId: person.id, considerInAlbum: next })
+      setChecked(updated.consider_in_album)
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.detail.length > 0 ? cause.detail : MARKING_ERROR)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <li className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
+      <h2 className="text-lg break-words">{person.name}</h2>
+      <p className="text-sm text-text">{referenceCountText(person.reference_count)}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span id={labelId} className="font-medium text-text-h">
+          Im Album berücksichtigen
+        </span>
+        <Switch
+          checked={checked}
+          onCheckedChange={(next) => void toggle(next)}
+          disabled={pending}
+          aria-labelledby={labelId}
+        />
+      </div>
+      {error !== null && <Alert>{error}</Alert>}
+    </li>
+  )
+}
+
 /**
- * Die festgelegten Personen, global für alle Projekte. Auf den Karten
- * gibt es keine Aktion; entfernt wird ausschließlich über die Gefahrenzone am Seitenende.
+ * Die festgelegten Personen, global für alle Projekte. Auf den Karten gibt es den Schalter
+ * „Im Album berücksichtigen"; entfernt wird ausschließlich über die Gefahrenzone am Seitenende.
  */
 export function PersonsPage() {
   const query = usePersonsQuery()
@@ -137,6 +192,10 @@ export function PersonsPage() {
           Personen
         </h1>
         <p className="text-sm text-text">Gilt für alle Projekte.</p>
+        <p className="text-sm text-text">
+          Im Album berücksichtigen wirkt auf den Auswahlvorschlag und spätestens mit dem nächsten
+          Klassifizierungslauf.
+        </p>
       </header>
 
       <p role="status" className="text-sm text-text empty:hidden">
@@ -147,7 +206,7 @@ export function PersonsPage() {
         <ul role="status" aria-label="Personen werden geladen…" className="flex flex-col gap-3">
           {Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
             <li key={index} aria-hidden="true">
-              <Skeleton className="h-22 w-full rounded-lg" />
+              <Skeleton className="h-30 w-full rounded-lg" />
             </li>
           ))}
         </ul>
@@ -175,13 +234,7 @@ export function PersonsPage() {
       {persons.length > 0 && (
         <ul className="flex flex-col gap-3">
           {persons.map((person) => (
-            <li
-              key={person.id}
-              className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4"
-            >
-              <h2 className="text-lg break-words">{person.name}</h2>
-              <p className="text-sm text-text">{referenceCountText(person.reference_count)}</p>
-            </li>
+            <PersonCard key={person.id} person={person} />
           ))}
         </ul>
       )}

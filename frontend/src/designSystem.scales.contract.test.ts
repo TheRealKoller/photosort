@@ -685,12 +685,26 @@ describe('Design-Vertrag: Abstands- und Wertskalen', () => {
         'der Zaehler und ist ebenso ein Ziel im Durchgang',
     },
     {
-      file: 'src/components/UnnamedFacesGroup.tsx',
+      file: 'src/components/PersonChoicePicker.tsx',
       snippet:
-        "const ASSIGN_BUTTON_CLASSES = 'h-auto min-h-11 whitespace-normal break-words sm:min-h-8'",
+        "const HOT_PATH_BUTTON_CLASSES = 'h-auto min-h-11 whitespace-normal break-words sm:min-h-8'",
       reason:
-        'heisser Pfad: die Zuordnen-Schaltflaechen in "Ohne Namen" (Spec 0551) - ein Fehlgriff ' +
-        'benennt nicht nur ein Foto, er lehrt PhotoSort ein falsches Gesicht',
+        'heisser Pfad: die Personenschaltflaechen des gemeinsamen Auswahl-Elements (Spec 0689) - ' +
+        'ein Fehlgriff benennt nicht nur ein Foto, er lehrt PhotoSort ein falsches Gesicht',
+    },
+    {
+      file: 'src/components/UnnamedFacesGroup.tsx',
+      snippet: 'className="h-auto min-h-11 self-start whitespace-normal break-words sm:min-h-8"',
+      reason:
+        'heisser Pfad: "Person waehlen" je Karte in "Ohne Namen" (Spec 0689) - oeffnet die ' +
+        'Zuordnung, die ein Gesicht lehrt; ein Fehlgriff traefe die Nachbarkarte',
+    },
+    {
+      file: 'src/pages/ProjectPersonsPage.tsx',
+      snippet: 'className="h-11 min-w-0 flex-1 rounded-sm border border-border-control bg-surface',
+      reason:
+        'Gruppenauswahl der haftenden Gruppenleiste (Spec 0689): ersetztes Element ohne ' +
+        'Pseudo-Element',
     },
     {
       file: 'src/components/StepActionBar.tsx',

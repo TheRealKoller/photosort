@@ -26,6 +26,7 @@ from photosort.api.photos._conversion import (
     to_photo_out,
 )
 from photosort.api.photos._reads import (
+    MAX_PERSON_FILTER_IDS,
     MAX_QUERY_POSITION,
     PlacedPhotos,
     RunEvents,
@@ -249,12 +250,13 @@ async def list_photos(
     # jenseits von 2^63 unter SQLite einen OverflowError und damit eine 500 statt einer leeren
     # Liste erzeugt (Muster `MAX_QUERY_POSITION`).
     camera_id: int | None = Query(None, ge=1, le=MAX_QUERY_POSITION),
-    # Der Personenfilter: hoechstens zwei Werte je `ge=1, le=MAX_QUERY_POSITION`,
-    # danach dedupliziert. Gefiltert wird ueber die Id, nie ueber einen Namen - ein Name gehoerte
-    # sonst in Zugriffslog und Browserverlauf. Der Album-Entwurf kennt ihn nicht: er wird immer
-    # vollstaendig geliefert und im Client eingeschraenkt, damit seine Zaehlung stimmt.
+    # Der Personenfilter: hoechstens `MAX_PERSON_FILTER_IDS` rohe Werte je
+    # `ge=1, le=MAX_QUERY_POSITION`, danach dedupliziert. Gefiltert wird ueber die Id, nie ueber
+    # einen Namen - ein Name gehoerte sonst in Zugriffslog und Browserverlauf. Der Album-Entwurf
+    # kennt ihn nicht: er wird immer vollstaendig geliefert und im Client eingeschraenkt, damit
+    # seine Zaehlung stimmt.
     person_id: list[Annotated[int, Field(ge=1, le=MAX_QUERY_POSITION)]] = Query(
-        default_factory=list, max_length=2
+        default_factory=list, max_length=MAX_PERSON_FILTER_IDS
     ),
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -321,7 +323,7 @@ async def photo_sequence_position(
     photo_id: Annotated[int, PathParam(ge=1, le=MAX_QUERY_POSITION)],
     rating_status: RatingFilter | None = None,
     person_id: list[Annotated[int, Field(ge=1, le=MAX_QUERY_POSITION)]] = Query(
-        default_factory=list, max_length=2
+        default_factory=list, max_length=MAX_PERSON_FILTER_IDS
     ),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),

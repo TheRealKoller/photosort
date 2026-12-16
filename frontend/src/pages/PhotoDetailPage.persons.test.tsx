@@ -44,7 +44,7 @@ describe('PhotoDetailPage', () => {
   describe('Personen: Folge, Abschnitt und Gesichterwahl', () => {
     beforeEach(() => {
       vi.mocked(personsApi.listPersons).mockResolvedValue([
-        { id: 7, name: 'Anna', reference_count: 1 },
+        { id: 7, name: 'Anna', reference_count: 1, consider_in_album: false },
       ])
     })
 
@@ -72,8 +72,8 @@ describe('PhotoDetailPage', () => {
 
     it('trägt "Beide" (zweimal person) in "Zurück zum Grid" weiter', async () => {
       vi.mocked(personsApi.listPersons).mockResolvedValue([
-        { id: 7, name: 'Anna', reference_count: 1 },
-        { id: 8, name: 'Ben', reference_count: 1 },
+        { id: 7, name: 'Anna', reference_count: 1, consider_in_album: false },
+        { id: 8, name: 'Ben', reference_count: 1, consider_in_album: false },
       ])
       vi.mocked(photosApi.listPhotos).mockResolvedValue({ items: [photo({ id: 4 })], total: 1 })
 
@@ -103,7 +103,13 @@ describe('PhotoDetailPage', () => {
 
       await user.click(await screen.findByRole('button', { name: 'Entfernen: Anna' }))
 
-      expect(await screen.findByText('Nicht zugeordnet')).toBeInTheDocument()
+      expect(
+        await screen.findByText('Diesem Foto ist noch keine Person zugeordnet.'),
+      ).toBeInTheDocument()
+      // Die Zeile samt ihrer Schaltfläche ist weg; der Fokus fällt nicht auf body.
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Person ergänzen' })).toHaveFocus(),
+      )
       expect(screen.getByText('1/2')).toBeInTheDocument()
       expect(photosApi.listPhotos).toHaveBeenCalledTimes(requests)
       await user.click(screen.getByRole('button', { name: /weiter|nächst/i }))
@@ -159,7 +165,7 @@ describe('PhotoDetailPage', () => {
       ])
       vi.mocked(personsApi.fetchFaceImage).mockResolvedValue(new Blob(['x']))
       vi.mocked(personsApi.addReference).mockResolvedValue({
-        person: { id: 7, name: 'Anna', reference_count: 2 },
+        person: { id: 7, name: 'Anna', reference_count: 2, consider_in_album: false },
         learned: true,
         photo_persons: [{ person_id: 7, origin: 'corrected', face: 'shown' }],
       })
@@ -171,7 +177,7 @@ describe('PhotoDetailPage', () => {
       await user.click(await screen.findByRole('button', { name: 'Gesicht 1 von 1' }))
       await user.click(
         within(screen.getByRole('group', { name: 'Wer ist das?' })).getByRole('button', {
-          name: 'Anna',
+          name: 'Zuordnen: Anna',
         }),
       )
 

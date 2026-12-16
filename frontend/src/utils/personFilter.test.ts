@@ -30,9 +30,20 @@ describe('parsePersonIds', () => {
     expect(parsePersonIds(params('3', '3'))).toEqual([3])
   })
 
-  it('verwirft nicht Numerisches, 0 und einen dritten Wert', () => {
+  it('verwirft nicht Numerisches und 0, liest beliebig viele Werte', () => {
     expect(parsePersonIds(params('anna', '0', '-1', '1.5'))).toEqual([])
-    expect(parsePersonIds(params('1', '2', '3'))).toEqual([1, 2])
+    expect(parsePersonIds(params('1', '2', '3'))).toEqual([1, 2, 3])
+  })
+
+  it('deckelt nach Deduplizierung bei 100 Werten und verwirft zu große Ids', () => {
+    const many = Array.from({ length: 101 }, (_, index) => String(index + 1))
+    expect(parsePersonIds(params(...many))).toEqual(many.slice(0, 100).map(Number))
+    expect(parsePersonIds(params('5', '5', ...many)).length).toBe(100)
+    expect(parsePersonIds(params('1000000001', '4'))).toEqual([4])
+    for (const count of [150, 500]) {
+      const link = Array.from({ length: count }, (_, index) => String(count - index))
+      expect(parsePersonIds(params(...link))).toEqual(link.slice(0, 100).map(Number))
+    }
   })
 
   it('schreibt die Auswahl zurück und entfernt sie bei leerer Auswahl', () => {

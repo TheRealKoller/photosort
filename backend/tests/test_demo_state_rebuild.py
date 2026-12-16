@@ -829,8 +829,9 @@ class TestTheDemoStateNamesTwoInventedPersons:
         await _make_user(db_session, "daniel")
         await rebuild_demo_state(db_session, tmp_path, large_collection_photo_count=3)
 
-        persons = (await db_session.execute(select(Person).order_by(Person.slot))).scalars().all()
+        persons = (await db_session.execute(select(Person).order_by(Person.id))).scalars().all()
         assert [person.name for person in persons] == list(DEMO_PERSON_NAMES)
+        assert all(person.consider_in_album for person in persons)
         assert max(len(person.name) for person in persons) == MAX_NAME_CODE_POINTS
         references = (await db_session.execute(select(PersonReference))).scalars().all()
         assert {reference.person_id for reference in references} == {p.id for p in persons}
@@ -921,7 +922,7 @@ class TestTheDemoStateNamesTwoInventedPersons:
 
         await rebuild_demo_state(db_session, tmp_path, large_collection_photo_count=3)
 
-        names = (await db_session.execute(select(Person.name).order_by(Person.slot))).scalars()
+        names = (await db_session.execute(select(Person.name).order_by(Person.id))).scalars()
         assert list(names) == list(DEMO_PERSON_NAMES)
         assert len((await db_session.execute(select(PersonReference))).all()) == first_references
 
@@ -933,20 +934,22 @@ class TestTheDemoStateNamesTwoInventedPersons:
         await rebuild_demo_state(db_session, tmp_path, large_collection_photo_count=3)
         assert (await db_session.execute(select(Person))).scalars().all() == []
 
-    async def test_a_foreign_person_survives_and_the_rebuild_aborts(
+    async def test_a_foreign_person_survives_and_the_demo_persons_are_added(
         self, db_session: AsyncSession, tmp_path: Path
     ) -> None:
         # M2 gilt auch fuer die globalen Personen: entfernt wird nur, was den Demo-Namen traegt.
-        # Belegt eine fremde Person einen Slot, ist der Demo-Bestand nicht herstellbar - Abbruch
-        # mit fachlicher Meldung statt eines Tracebacks aus dem Personendienst.
         await _make_user(db_session, "daniel")
-        foreign = Person(slot=1, name="Echte Person", name_key="echte person")
+        foreign = Person(name="Echte Person", name_key="echte person")
         db_session.add(foreign)
         await db_session.flush()
 
-        with pytest.raises(DemoStateError):
-            await rebuild_demo_state(db_session, tmp_path, large_collection_photo_count=3)
-        assert await db_session.get(Person, foreign.id) is not None
+        await rebuild_demo_state(db_session, tmp_path, large_collection_photo_count=3)
+
+        surviving = await db_session.get(Person, foreign.id)
+        assert surviving is not None
+        assert surviving.consider_in_album is False
+        names = set((await db_session.execute(select(Person.name))).scalars().all())
+        assert names == {*DEMO_PERSON_NAMES, "Echte Person"}
 
 
 class TestRebuildDemoStateAtProductionSize:

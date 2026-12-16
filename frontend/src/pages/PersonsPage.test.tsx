@@ -16,8 +16,8 @@ vi.mock('../api/persons')
  * `ui/dialog.test.tsx` und werden hier nicht wiederholt.
  */
 
-const ANNA: PersonOut = { id: 1, name: 'Anna', reference_count: 1 }
-const BEN: PersonOut = { id: 2, name: 'Ben', reference_count: 3 }
+const ANNA: PersonOut = { id: 1, name: 'Anna', reference_count: 1, consider_in_album: false }
+const BEN: PersonOut = { id: 2, name: 'Ben', reference_count: 3, consider_in_album: false }
 
 function renderPage() {
   const queryClient = makeQueryClient()
@@ -267,5 +267,88 @@ describe('PersonsPage', () => {
     expect(await screen.findByText(`${hostile} ist entfernt.`)).toBeInTheDocument()
     expect(document.querySelector('img[src="x"]')).toBeNull()
     expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined()
+  })
+})
+
+describe('PersonsPage - Im Album berücksichtigen (Spec 0689)', () => {
+  beforeEach(() => {
+    vi.mocked(personsApi.listPersons).mockReset()
+    vi.mocked(personsApi.setConsiderInAlbum).mockReset()
+  })
+
+  it('zeigt je Karte einen Schalter mit dem Zustand des Servers und den Erklärsatz', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([{ ...ANNA, consider_in_album: true }, BEN])
+
+    renderPage()
+
+    const switches = await screen.findAllByRole('switch', { name: 'Im Album berücksichtigen' })
+    expect(switches.map((entry) => entry.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect(
+      screen.getByText(
+        'Im Album berücksichtigen wirkt auf den Auswahlvorschlag und spätestens mit dem nächsten Klassifizierungslauf.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('schaltet über PUT und zeigt danach den Zustand der Serverantwort', async () => {
+    const user = userEvent.setup()
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA])
+    let resolve: (value: PersonOut) => void = () => {}
+    vi.mocked(personsApi.setConsiderInAlbum).mockReturnValue(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+
+    renderPage()
+    const toggle = await screen.findByRole('switch', { name: 'Im Album berücksichtigen' })
+    await user.click(toggle)
+
+    expect(personsApi.setConsiderInAlbum).toHaveBeenCalledExactlyOnceWith(ANNA.id, true)
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    resolve({ ...ANNA, consider_in_album: true })
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+    expect(toggle).toBeEnabled()
+  })
+
+  it('springt nach dem Speichern nicht zurück, solange die Liste im Hintergrund neu lädt', async () => {
+    const user = userEvent.setup()
+    vi.mocked(personsApi.listPersons)
+      .mockResolvedValueOnce([ANNA])
+      .mockReturnValue(new Promise(() => {}))
+    vi.mocked(personsApi.setConsiderInAlbum).mockResolvedValue({ ...ANNA, consider_in_album: true })
+
+    renderPage()
+    const toggle = await screen.findByRole('switch', { name: 'Im Album berücksichtigen' })
+    await user.click(toggle)
+
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('behält bei einem Fehler den bisherigen Zustand und nennt ihn im Alert', async () => {
+    const user = userEvent.setup()
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    vi.mocked(personsApi.setConsiderInAlbum)
+      .mockRejectedValueOnce(new Error('netz'))
+      .mockRejectedValueOnce(new ApiError(404, 'Person nicht gefunden.'))
+
+    renderPage()
+    const [anna, ben] = await screen.findAllByRole('switch', { name: 'Im Album berücksichtigen' })
+    await user.click(anna)
+
+    const annaCard = anna.closest('li')!
+    expect(await within(annaCard).findByRole('alert')).toHaveTextContent(
+      'Die Markierung konnte nicht gespeichert werden.',
+    )
+    expect(anna).toHaveAttribute('aria-checked', 'false')
+
+    await user.click(ben)
+    expect(await within(ben.closest('li')!).findByRole('alert')).toHaveTextContent(
+      'Person nicht gefunden.',
+    )
   })
 })

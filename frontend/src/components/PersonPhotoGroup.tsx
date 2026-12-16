@@ -28,6 +28,9 @@ interface PersonPhotoGroupProps {
   /** Stabile `id` der Überschrift - Sprungziel und Name der `section`. */
   headingId: string
   headingRef: RefObject<HTMLHeadingElement | null>
+  /** Die Abfrage läuft erst, wenn die Gruppe sichtbar oder angesprungen wurde. */
+  active: boolean
+  onActivate: (personId: number) => void
   /** Öffnet die Großansicht; der Auslöserschlüssel ist `${personId}:${photoId}`. */
   onOpenLarge: (photoId: number, triggerKey: string) => void
   largeTriggerRef: (triggerKey: string) => (element: HTMLElement | null) => void
@@ -49,6 +52,8 @@ export function PersonPhotoGroup({
   person,
   headingId,
   headingRef,
+  active,
+  onActivate,
   onOpenLarge,
   largeTriggerRef,
   onPhotosChange,
@@ -56,7 +61,8 @@ export function PersonPhotoGroup({
   onPersonGone,
 }: PersonPhotoGroupProps) {
   const queryClient = useQueryClient()
-  const group = usePersonGroupQuery(projectId, person.id)
+  const sectionRef = useRef<HTMLElement>(null)
+  const group = usePersonGroupQuery(projectId, person.id, active)
   const { photos } = group
   const [pendingIds, setPendingIds] = useState<readonly number[]>([])
   const [errors, setErrors] = useState<ReadonlyMap<number, string>>(new Map())
@@ -72,9 +78,35 @@ export function PersonPhotoGroup({
   })
 
   useEffect(() => {
+    if (active || typeof IntersectionObserver === 'undefined') {
+      if (!active) {
+        onActivate(person.id)
+      }
+      return
+    }
+    const section = sectionRef.current
+    if (section === null) {
+      return
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        onActivate(person.id)
+        observer.disconnect()
+      }
+    })
+    observer.observe(section)
+    return () => observer.disconnect()
+  }, [active, onActivate, person.id])
+
+  // Gemeldet wird erst, wenn die erste Seite da ist (oder die Abfrage scheiterte): Eine leere
+  // Liste während des Ladens hieße für die Großansicht "das Foto gibt es nicht", und sie schlösse.
+  const settled = group.data !== undefined || group.isError
+  useEffect(() => {
     photosRef.current = photos
-    onPhotosChange(person.id, photos)
-  }, [photos, person.id, onPhotosChange])
+    if (active && settled) {
+      onPhotosChange(person.id, photos)
+    }
+  }, [photos, person.id, onPhotosChange, active, settled])
 
   useLayoutEffect(() => {
     if (focusIndex === null) {
@@ -122,18 +154,33 @@ export function PersonPhotoGroup({
   const loadedCount = photos.length
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+    <section ref={sectionRef} aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="scroll-mt-header text-lg">
+        <h2
+          id={headingId}
+          ref={headingRef}
+          tabIndex={-1}
+          className="scroll-mt-below-groupbar text-lg"
+        >
           {person.name}
         </h2>
         {count !== undefined && <p className="text-sm text-text">{photoCount(count)}</p>}
         <p role="status" className="text-sm text-text">
-          {group.isPending ? <span className="sr-only">Fotos werden geladen…</span> : message}
+          {active && group.isPending ? (
+            <span className="sr-only">Fotos werden geladen…</span>
+          ) : (
+            message
+          )}
         </p>
       </div>
 
-      {group.isPending && (
+      {!active && (
+        <div className={ROW_CARD_LIST_CLASSES} aria-hidden="true">
+          <Skeleton className="h-28 w-full rounded-lg" />
+        </div>
+      )}
+
+      {active && group.isPending && (
         <ul aria-hidden="true" className={ROW_CARD_LIST_CLASSES}>
           {[0, 1, 2].map((slot) => (
             <li key={slot}>
@@ -143,17 +190,17 @@ export function PersonPhotoGroup({
         </ul>
       )}
 
-      {group.isError && group.data === undefined && (
+      {active && group.isError && group.data === undefined && (
         <Alert onRetry={() => void group.refetch()}>
           {group.error instanceof ApiError ? group.error.detail : GROUP_LOAD_ERROR}
         </Alert>
       )}
 
-      {group.data !== undefined && photos.length === 0 && !group.hasNextPage && (
+      {active && group.data !== undefined && photos.length === 0 && !group.hasNextPage && (
         <p className="text-sm text-text">Kein Foto in diesem Projekt trägt diesen Namen.</p>
       )}
 
-      {photos.length > 0 && (
+      {active && photos.length > 0 && (
         <ul className={ROW_CARD_LIST_CLASSES}>
           {photos.map((photo) => {
             const entry = photo.persons.find((candidate) => candidate.person_id === person.id)
@@ -222,29 +269,30 @@ export function PersonPhotoGroup({
         </ul>
       )}
 
-      {group.isFetchNextPageError ? (
-        <Alert onRetry={() => void group.fetchNextPage()}>
-          {group.error instanceof ApiError ? group.error.detail : GROUP_LOAD_ERROR}
-        </Alert>
-      ) : (
-        (group.hasNextPage || group.isFetchingNextPage) && (
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              busy={group.isFetchingNextPage}
-              onClick={() => void group.fetchNextPage()}
-            >
-              Mehr laden
-            </Button>
-            {count !== undefined && (
-              <p aria-live="polite" className="text-sm text-text">
-                {loadedCount} von {count} Fotos geladen
-              </p>
-            )}
-          </div>
-        )
-      )}
+      {active &&
+        (group.isFetchNextPageError ? (
+          <Alert onRetry={() => void group.fetchNextPage()}>
+            {group.error instanceof ApiError ? group.error.detail : GROUP_LOAD_ERROR}
+          </Alert>
+        ) : (
+          (group.hasNextPage || group.isFetchingNextPage) && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant="outline"
+                size="sm"
+                busy={group.isFetchingNextPage}
+                onClick={() => void group.fetchNextPage()}
+              >
+                Mehr laden
+              </Button>
+              {count !== undefined && (
+                <p aria-live="polite" className="text-sm text-text">
+                  {loadedCount} von {count} Fotos geladen
+                </p>
+              )}
+            </div>
+          )
+        ))}
     </section>
   )
 }

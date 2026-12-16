@@ -1,8 +1,15 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { Link } from 'react-router'
 
+import { ApiError } from '../api/client'
+import { setPhotoPerson } from '../api/persons'
 import type { PersonOrigin, PersonOut, PhotoOut } from '../api/types'
-import { usePhotoPersonControls } from '../hooks/usePhotoPersons'
-import { usePersonsQuery } from '../hooks/usePersons'
+import { usePhotoPersonControls, storePhotoPersons } from '../hooks/usePhotoPersons'
+import { PERSONS_QUERY_KEY, usePersonsQuery } from '../hooks/usePersons'
+import { PersonChoicePicker } from './PersonChoicePicker'
+import type { PersonChoiceRefusal } from './PersonChoicePicker'
 import { PersonFacePicker } from './PersonFacePicker'
 import { Alert } from './ui/alert'
 import { Button } from './ui/button'
@@ -15,22 +22,27 @@ interface PhotoPersonsSectionProps {
 
 /** Das Zustandswort einer Zeile. Die Herkunft ist nur ein Wort - kein Badge, keine Farbe, kein
  * Symbol (Design-System: "Zuordnung mit Herkunft"). */
-const STATE_WORDS: Record<PersonOrigin | 'unassigned', string> = {
+const STATE_WORDS: Record<PersonOrigin, string> = {
   recognized: 'Erkannt',
   corrected: 'Von Hand zugeordnet',
-  unassigned: 'Nicht zugeordnet',
 }
 
+const GENERIC_ASSIGN_ERROR = 'Die Zuordnung konnte nicht gespeichert werden.'
+
 /**
- * Der Personenabschnitt der Detailansicht: je festgelegter Person eine Zeile
- * mit Zustand und Ergänzen/Entfernen, darunter die Gesichterwahl. Namen sind Fremdtext und stehen
- * nur als Textknoten.
+ * Der Personenabschnitt der Detailansicht: nur die Personen, die das Foto tatsächlich trägt, mit
+ * Zustand und Entfernen, darunter „Person ergänzen" über das gemeinsame Auswahl-Element und die
+ * Gesichterwahl. Namen sind Fremdtext und stehen nur als Textknoten.
  *
  * Der Aufrufer bindet den Abschnitt je Foto neu ein (`key`): Ein Fotowechsel setzt Busy, Meldung
  * und Gesichterwahl zurück.
  */
 export function PhotoPersonsSection({ projectId, photo }: PhotoPersonsSectionProps) {
   const personsQuery = usePersonsQuery()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const appendTriggerRef = useRef<HTMLButtonElement>(null)
+  // Höchstens ein Auswahl-Element offen: "Person ergänzen" oder die Gesichterwahl.
+  const [panel, setPanel] = useState<'append' | 'face' | null>(null)
 
   return (
     <section
@@ -40,6 +52,8 @@ export function PhotoPersonsSection({ projectId, photo }: PhotoPersonsSectionPro
       <div className="flex items-center justify-between gap-3">
         <h2
           id="persons-heading"
+          ref={headingRef}
+          tabIndex={-1}
           className="text-xs font-semibold tracking-wide text-text-h uppercase"
         >
           Personen
@@ -62,8 +76,28 @@ export function PhotoPersonsSection({ projectId, photo }: PhotoPersonsSectionPro
         </Alert>
       ) : (
         <>
-          <PersonRows projectId={projectId} photo={photo} persons={personsQuery.data} />
-          <PersonFacePicker projectId={projectId} photo={photo} persons={personsQuery.data} />
+          <PersonRows
+            projectId={projectId}
+            photo={photo}
+            persons={personsQuery.data}
+            fallbackRefs={[appendTriggerRef, headingRef]}
+          />
+          <AddPersonControl
+            projectId={projectId}
+            photo={photo}
+            persons={personsQuery.data}
+            headingRef={headingRef}
+            triggerRef={appendTriggerRef}
+            open={panel === 'append'}
+            onOpenChange={(next) => setPanel(next ? 'append' : null)}
+          />
+          <PersonFacePicker
+            projectId={projectId}
+            photo={photo}
+            persons={personsQuery.data}
+            expanded={panel === 'face'}
+            onExpandedChange={(next) => setPanel(next ? 'face' : null)}
+          />
         </>
       )}
     </section>
@@ -74,33 +108,65 @@ function PersonRows({
   projectId,
   photo,
   persons,
+  fallbackRefs,
 }: {
   projectId: number
   photo: PhotoOut
   persons: PersonOut[]
+  /** Fokusziele in dieser Reihenfolge, wenn nach dem Entfernen keine Zeile mehr nachrückt. */
+  fallbackRefs: readonly RefObject<HTMLElement | null>[]
 }) {
   const controls = usePhotoPersonControls(projectId)
+  const actionRefs = useRef(new Map<number, HTMLButtonElement>())
+  /** Die zuletzt entfernte Person und ihre Stelle - Fokusziel, sobald ihre Zeile weg ist. */
+  const [removed, setRemoved] = useState<{ personId: number; index: number } | null>(null)
+  const byId = new Map(persons.map((person) => [person.id, person]))
+  const carried = [...photo.persons]
+    .sort((left, right) => left.person_id - right.person_id)
+    .flatMap((entry) => {
+      const person = byId.get(entry.person_id)
+      return person === undefined ? [] : [{ person, entry }]
+    })
+
+  // Nach "Entfernen"/"Gesicht zurücknehmen" verschwindet die Zeile samt fokussierter Schaltfläche.
+  // Der Fokus geht auf die nachrückende Zeile, sonst die vorige, sonst "Person ergänzen", sonst
+  // die Überschrift - nie auf body. Als passiver Effekt: "Person ergänzen" entsteht im selben
+  // Commit, und seine Referenz hängt erst nach den Layout-Effekten dieser Zeilen.
+  useEffect(() => {
+    if (removed === null || carried.some(({ person }) => person.id === removed.personId)) {
+      return
+    }
+    const next = carried[removed.index] ?? carried[removed.index - 1]
+    const target =
+      (next === undefined ? undefined : actionRefs.current.get(next.person.id)) ??
+      fallbackRefs.map((ref) => ref.current).find((element) => element !== null)
+    target?.focus()
+    setRemoved(null)
+  }, [removed, carried, fallbackRefs])
+
+  async function remove(personId: number, index: number): Promise<void> {
+    if (await controls.setApplies(photo.id, personId, false)) {
+      setRemoved({ personId, index })
+    }
+  }
 
   return (
     <>
-      {persons.length === 0 ? (
-        <p className="text-sm text-text">Noch keine Person festgelegt.</p>
+      {carried.length === 0 ? (
+        <p className="text-sm text-text">
+          {persons.length === 0
+            ? 'Noch keine Person festgelegt.'
+            : 'Diesem Foto ist noch keine Person zugeordnet.'}
+        </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {persons.map((person) => {
-            const assigned = photo.persons.find((entry) => entry.person_id === person.id)
-            const state = assigned?.origin ?? 'unassigned'
-            // "Gesicht zurücknehmen" ist der Hinweis, dass Entfernen hier auch Gelerntes entfernt.
-            const action =
-              assigned === undefined
-                ? 'Ergänzen'
-                : assigned.face === 'shown'
-                  ? 'Gesicht zurücknehmen'
-                  : 'Entfernen'
+          {carried.map(({ person, entry }, index) => {
+            const state = entry.origin
+            const action = entry.face === 'shown' ? 'Gesicht zurücknehmen' : 'Entfernen'
             const faceWord =
-              assigned?.face === 'shown'
+              entry.face === 'shown'
                 ? ', Gesicht gezeigt'
-                : assigned?.face === 'assigned'
+                : entry.face === 'assigned'
                   ? ', Gesicht gewählt – nicht gelernt'
                   : ''
             return (
@@ -117,12 +183,19 @@ function PersonRows({
                   </span>
                 </div>
                 <Button
+                  ref={(element) => {
+                    if (element === null) {
+                      actionRefs.current.delete(person.id)
+                    } else {
+                      actionRefs.current.set(person.id, element)
+                    }
+                  }}
                   type="button"
                   variant="outline"
                   size="sm"
                   aria-label={`${action}: ${person.name}`}
                   busy={controls.pendingIds.includes(person.id)}
-                  onClick={() => void controls.setApplies(photo.id, person.id, !assigned)}
+                  onClick={() => void remove(person.id, index)}
                 >
                   {action}
                 </Button>
@@ -133,5 +206,119 @@ function PersonRows({
       )}
       {controls.error !== null && <Alert>{controls.error}</Alert>}
     </>
+  )
+}
+
+function AddPersonControl({
+  projectId,
+  photo,
+  persons,
+  headingRef,
+  triggerRef,
+  open,
+  onOpenChange,
+}: {
+  projectId: number
+  photo: PhotoOut
+  persons: PersonOut[]
+  headingRef: RefObject<HTMLHeadingElement | null>
+  triggerRef: RefObject<HTMLButtonElement | null>
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const queryClient = useQueryClient()
+  const panelId = useId()
+  const [pendingPersonId, setPendingPersonId] = useState<number | null>(null)
+  const [refusal, setRefusal] = useState<PersonChoiceRefusal | null>(null)
+  const [restoreFocus, setRestoreFocus] = useState(false)
+  const carriedIds = new Set(photo.persons.map((entry) => entry.person_id))
+  const missing = persons.filter((person) => !carriedIds.has(person.id))
+  const mutation = useMutation({
+    mutationFn: (personId: number) => setPhotoPerson(photo.id, personId, true),
+    onSuccess: (effective) => storePhotoPersons(queryClient, projectId, photo.id, effective),
+  })
+
+  useEffect(() => {
+    if (!restoreFocus) {
+      return
+    }
+    ;(triggerRef.current ?? headingRef.current)?.focus()
+    setRestoreFocus(false)
+  }, [restoreFocus, headingRef, triggerRef, missing.length])
+
+  // Von außen zugeklappt (die Gesichterwahl öffnet): die Meldung verwerfen.
+  useEffect(() => {
+    if (!open) {
+      setRefusal(null)
+    }
+  }, [open])
+
+  if (missing.length === 0) {
+    return null
+  }
+
+  async function choose(personId: number): Promise<void> {
+    setPendingPersonId(personId)
+    setRefusal(null)
+    try {
+      await mutation.mutateAsync(personId)
+      onOpenChange(false)
+      setRestoreFocus(true)
+    } catch (cause) {
+      const detail =
+        cause instanceof ApiError && cause.detail.length > 0 ? cause.detail : GENERIC_ASSIGN_ERROR
+      setRefusal({ detail, nameInvalid: false })
+      if (cause instanceof ApiError && cause.status === 404) {
+        void queryClient.invalidateQueries({ queryKey: PERSONS_QUERY_KEY })
+      }
+    } finally {
+      setPendingPersonId(null)
+    }
+  }
+
+  function close(): void {
+    onOpenChange(false)
+    setRefusal(null)
+    setRestoreFocus(true)
+  }
+
+  const pending =
+    pendingPersonId === null
+      ? undefined
+      : ({ kind: 'reference', personId: pendingPersonId } as const)
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Button
+        ref={triggerRef}
+        type="button"
+        variant="outline"
+        size="sm"
+        className="self-start"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => (open ? close() : onOpenChange(true))}
+      >
+        Person ergänzen
+      </Button>
+      {open && (
+        <div id={panelId}>
+          <PersonChoicePicker
+            persons={missing}
+            action="append"
+            heading="Person ergänzen"
+            allowCreate={false}
+            pending={pending}
+            refusal={refusal}
+            onChoose={(choice) => {
+              if (choice.kind === 'reference') {
+                void choose(choice.personId)
+              }
+            }}
+            onCancel={close}
+          />
+        </div>
+      )}
+    </div>
   )
 }

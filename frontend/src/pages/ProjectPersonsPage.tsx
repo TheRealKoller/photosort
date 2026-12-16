@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 
 import { ApiError } from '../api/client'
 import type { PhotoOut } from '../api/types'
@@ -10,7 +10,7 @@ import { UnnamedFacesGroup } from '../components/UnnamedFacesGroup'
 import { Alert } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Skeleton } from '../components/ui/skeleton'
-import { useCurationLightbox } from '../hooks/useCurationLightbox'
+import { readOpenPhotoId, useCurationLightbox } from '../hooks/useCurationLightbox'
 import { usePersonsQuery } from '../hooks/usePersons'
 import { useUnnamedFaces } from '../hooks/useUnnamedFaces'
 import { ROW_CARD_LIST_CLASSES } from '../utils/personOverview'
@@ -42,16 +42,23 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
   const [photosByPerson, setPhotosByPerson] = useState<ReadonlyMap<number, readonly PhotoOut[]>>(
     new Map(),
   )
+  // Die Gruppen, deren Fotoabfrage schon laufen darf: sichtbar geworden oder angesprungen. Beim
+  // Öffnen mit vielen Personen entstehen so nicht alle Fotolisten gleichzeitig.
+  const [activeIds, setActiveIds] = useState<ReadonlySet<number>>(new Set())
+
+  const onActivate = useCallback((personId: number) => {
+    setActiveIds((current) => (current.has(personId) ? current : new Set(current).add(personId)))
+  }, [])
 
   const onPhotosChange = useCallback((personId: number, photos: readonly PhotoOut[]) => {
     setPhotosByPerson((current) => new Map(current).set(personId, photos))
   }, [])
 
-  // Die Großansicht der ganzen Seite: die geladenen Fotos aller Personengruppen, nach Id
-  // entdoppelt. Solange eine Gruppe noch nichts gemeldet hat, gilt die Liste als ladend - sonst
-  // schlösse ein nach Reload offenes Foto, bevor seine Gruppe da ist.
-  const items = useMemo(() => {
-    const list = persons.data
+  // Die Großansicht der ganzen Seite: die geladenen Fotos aller aktiven Personengruppen, nach Id
+  // entdoppelt. Solange eine aktive Gruppe noch nichts gemeldet hat, gilt die Liste als ladend -
+  // sonst schlösse ein nach Reload offenes Foto, bevor seine Gruppe da ist.
+  const loaded = useMemo(() => {
+    const list = persons.data?.filter((person) => activeIds.has(person.id))
     if (list === undefined || list.some((person) => !photosByPerson.has(person.id))) {
       return undefined
     }
@@ -66,7 +73,24 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
       }
     }
     return result
-  }, [persons.data, photosByPerson])
+  }, [persons.data, activeIds, photosByPerson])
+
+  // Eine gespeicherte Großansicht (Reload, Zurück) nennt ein Foto, dessen Gruppe womöglich noch
+  // nicht sichtbar war. Dann werden alle Gruppen aktiviert, und die Liste gilt als ladend, bis
+  // jede gemeldet hat - erst danach darf die Großansicht ein unbekanntes Foto schließen.
+  const openPhotoId = readOpenPhotoId(useLocation().state)
+  const searchingOpenPhoto =
+    openPhotoId !== null &&
+    persons.data !== undefined &&
+    loaded !== undefined &&
+    !loaded.some((photo) => photo.id === openPhotoId) &&
+    persons.data.some((person) => !activeIds.has(person.id))
+  useEffect(() => {
+    if (searchingOpenPhoto && persons.data !== undefined) {
+      setActiveIds(new Set(persons.data.map((person) => person.id)))
+    }
+  }, [searchingOpenPhoto, persons.data])
+  const items = searchingOpenPhoto ? undefined : loaded
   const lightbox = useCurationLightbox({ items, headingRef: titleRef })
 
   if (unnamed.error instanceof ApiError && unnamed.error.status === 404) {
@@ -86,19 +110,18 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
     return ref
   }
 
-  function jumpTo(headingId: string): void {
+  /** Springt zur Gruppe: aktiviert ihre Abfrage, scrollt das `h2` unter beide haftenden Leisten
+   * und setzt dort den Fokus. Die Adresse bleibt unverändert. */
+  function jumpTo(headingId: string, personId?: number): void {
+    if (personId !== undefined) {
+      onActivate(personId)
+    }
     const heading = document.getElementById(headingId)
     heading?.scrollIntoView?.({ block: 'start' })
     heading?.focus({ preventScroll: true })
   }
 
-  const groups = [
-    ...(persons.data ?? []).map((person) => ({
-      headingId: `person-${person.id}`,
-      label: person.name,
-    })),
-    { headingId: UNNAMED_HEADING_ID, label: 'Ohne Namen' },
-  ]
+  const showBar = persons.data === undefined || persons.data.length > 0
 
   return (
     <div className="flex flex-col gap-8">
@@ -117,28 +140,46 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
             <Link to="/persons">Personen verwalten</Link>
           </Button>
         </div>
-        {persons.data !== undefined && persons.data.length > 0 && (
-          <nav aria-label="Gruppen">
-            <ul className="flex flex-wrap gap-3">
-              {groups.map((group) => (
-                <li key={group.headingId}>
-                  <Button asChild variant="outline" size="sm">
-                    <a
-                      href={`#${group.headingId}`}
-                      onClick={(event) => {
-                        event.preventDefault()
-                        jumpTo(group.headingId)
-                      }}
-                    >
-                      {group.label}
-                    </a>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
       </header>
+
+      {showBar && (
+        <div
+          data-person-groupbar
+          className="sticky top-header z-10 flex h-groupbar items-center gap-3 border-b border-separator bg-bg py-2"
+        >
+          {persons.data !== undefined && (
+            <select
+              aria-label="Zu Gruppe springen"
+              value=""
+              onChange={(event) => {
+                const value = event.target.value
+                if (value === UNNAMED_HEADING_ID) {
+                  jumpTo(UNNAMED_HEADING_ID)
+                } else if (value !== '') {
+                  jumpTo(`person-${value}`, Number(value))
+                }
+              }}
+              className="h-11 min-w-0 flex-1 rounded-sm border border-border-control bg-surface px-3 text-sm text-text-h"
+            >
+              <option value="">Zu Gruppe springen…</option>
+              {persons.data.map((person) => (
+                <option key={person.id} value={String(person.id)}>
+                  {person.name}
+                </option>
+              ))}
+              <option value={UNNAMED_HEADING_ID}>Ohne Namen</option>
+            </select>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto shrink-0"
+            onClick={() => jumpTo(UNNAMED_HEADING_ID)}
+          >
+            Ohne Namen
+          </Button>
+        </div>
+      )}
 
       {persons.isPending && (
         <>
@@ -166,8 +207,8 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
 
       {persons.data !== undefined && persons.data.length === 0 && (
         <p className="text-sm text-text">
-          Noch keine Person festgelegt. Wähle bei einem Gesicht unter „Ohne Namen“ „Neue Person…“,
-          um sie festzulegen.
+          Noch keine Person festgelegt. Wähle bei einem Gesicht unter „Ohne Namen“ „Person wählen“
+          und dann „Neue Person…“, um sie festzulegen.
         </p>
       )}
 
@@ -178,6 +219,8 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
           person={person}
           headingId={`person-${person.id}`}
           headingRef={headingRefFor(person.id)}
+          active={activeIds.has(person.id)}
+          onActivate={onActivate}
           onOpenLarge={lightbox.open}
           largeTriggerRef={lightbox.triggerRef}
           onPhotosChange={onPhotosChange}
@@ -186,15 +229,15 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
         />
       ))}
 
-      {persons.data !== undefined && (
-        <UnnamedFacesGroup
-          projectId={projectId}
-          persons={persons.data}
-          unnamed={unnamed}
-          headingId={UNNAMED_HEADING_ID}
-          headingRef={unnamedHeadingRef}
-        />
-      )}
+      {/* Hängt nicht an den Personen: "Ohne Namen" ist auch beim Laden oder Ladefehler der
+          Personenliste erreichbar, nur die Personenwahl wartet auf sie. */}
+      <UnnamedFacesGroup
+        projectId={projectId}
+        persons={persons.data}
+        unnamed={unnamed}
+        headingId={UNNAMED_HEADING_ID}
+        headingRef={unnamedHeadingRef}
+      />
 
       {lightbox.photo !== undefined && (
         <CurationLightbox key={lightbox.photo.id} photo={lightbox.photo} onClose={lightbox.close} />

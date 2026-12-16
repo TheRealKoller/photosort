@@ -249,9 +249,15 @@ export function buildTokens(css: string): TokenBuildResult {
      * nichts, was in Penpot gezeichnet oder gewaehlt wird - ein Token dafuer waere ein Wert ohne
      * Gegenstueck im Entwurf und verschoebe die Kardinalitaeten der Nutzlast. Bewusst NAMENTLICH
      * uebersprungen und nicht ueber ein Praefixmuster: ein kuenftiges, echtes Abstands-Token soll
-     * weiterhin im Fehlerzweig landen statt still zu verschwinden.
+     * weiterhin im Fehlerzweig landen statt still zu verschwinden. Dasselbe gilt fuer die Hoehe
+     * der Gruppenleiste der Projekt-Personenseite und den daraus abgeleiteten Haftpunkt darunter
+     * (Spec 0689).
      */
-    if (name === '--spacing-header') {
+    if (
+      name === '--spacing-header' ||
+      name === '--spacing-groupbar' ||
+      name === '--spacing-below-groupbar'
+    ) {
       continue
     }
 

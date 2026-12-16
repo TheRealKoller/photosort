@@ -1,4 +1,4 @@
-"""Die sieben Personen-Endpunkte und `PhotoOut.persons`/der Personenfilter (S1-S9).
+"""Die neun Personen-Endpunkte und `PhotoOut.persons`/der Personenfilter (S1-S9).
 
 Der Analyzer kommt ueber die ueberschreibbare Dependency `get_face_analyzer` - die echten Modelle
 laufen hier nie (Sperre in `conftest.py`). Merkmale sind Basisvektoren fern jeder Schwelle.
@@ -12,7 +12,8 @@ import math
 import re
 import sqlite3
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,8 @@ import httpx
 import pytest
 import pytest_asyncio
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from photosort import persons as persons_module
@@ -157,9 +159,10 @@ async def test_a_person_is_created_with_its_first_reference(
     assert response.status_code == 201
     assert set(response.json()) == {"person", "learned", "photo_persons"}
     body = response.json()
-    assert set(body["person"]) == {"id", "name", "reference_count"}
+    assert set(body["person"]) == {"id", "name", "reference_count", "consider_in_album"}
     assert body["person"]["name"] == "Anna"
     assert body["person"]["reference_count"] == 1
+    assert body["person"]["consider_in_album"] is False
     assert body["learned"] is True
     assert body["photo_persons"] == [
         {"person_id": body["person"]["id"], "origin": "corrected", "face": "shown"}
@@ -183,7 +186,7 @@ async def test_a_refused_face_leaves_no_person(
     assert await _count(db_session, PersonReference) == 0
 
 
-async def test_the_third_person_and_a_look_alike_are_refused(
+async def test_a_look_alike_and_a_third_person_are_refused_or_created(
     client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
 ) -> None:
     photo = await lay.photo(await lay.project(), "a")
@@ -205,7 +208,7 @@ async def test_the_third_person_and_a_look_alike_are_refused(
     assert look_alike.json()["detail"] == persons_module.ResemblesOtherPerson.detail
     assert second.status_code == 201
     assert third.status_code == 409
-    assert third.json()["detail"] == persons_module.PersonLimitReached.detail
+    assert third.json()["detail"] == persons_module.ResemblesOtherPerson.detail
 
 
 @pytest.mark.parametrize(
@@ -226,33 +229,25 @@ async def test_a_duplicate_name_is_409(
     assert response.json()["detail"] == persons_module.DuplicatePersonName.detail
 
 
-@pytest.mark.parametrize("bypass", ["slot", "name"])
 async def test_the_constraint_behind_a_bypassed_precheck_gives_409_not_500(
     client: httpx.AsyncClient,
     lay: Lay,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
-    bypass: str,
 ) -> None:
     """Die Vorabpruefung umgangen, als liefe gleichzeitig eine zweite Anlage: der Constraint auf
-    `slot` bzw. `name_key` greift und wird `409`."""
+    `name_key` greift und wird `409`."""
     photo = await lay.photo(await lay.project(), "a")
     await db_session.commit()
     await _define(db_session, "Anna", 0, photo)
-
-    async def no_slots_taken(session: AsyncSession) -> set[int]:
-        return set()
 
     async def no_name_taken(session: AsyncSession, name_key: str) -> bool:
         return False
 
     monkeypatch.setattr(persons_module, "name_taken", no_name_taken)
-    if bypass == "slot":
-        monkeypatch.setattr(persons_module, "taken_slots", no_slots_taken)
-    name = "Berta" if bypass == "slot" else "ANNA"
 
     response = await client.post(
-        "/persons", json={"name": name, "photo_id": photo.id, "face_index": 1}
+        "/persons", json={"name": "ANNA", "photo_id": photo.id, "face_index": 1}
     )
 
     assert response.status_code == 409
@@ -492,7 +487,7 @@ async def test_two_requests_run_on_one_thread_never_overlapping(
 # --- GET /persons, DELETE ------------------------------------------------------------------------
 
 
-async def test_get_persons_by_slot_counting_only_the_current_model(
+async def test_get_persons_by_person_id_counting_only_the_current_model(
     client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
 ) -> None:
     photo = await lay.photo(await lay.project(), "a")
@@ -505,8 +500,8 @@ async def test_get_persons_by_slot_counting_only_the_current_model(
     response = await client.get("/persons")
 
     assert response.json() == [
-        {"id": anna.id, "name": "Anna", "reference_count": 1},
-        {"id": berta.id, "name": "Berta", "reference_count": 1},
+        {"id": anna.id, "name": "Anna", "reference_count": 1, "consider_in_album": False},
+        {"id": berta.id, "name": "Berta", "reference_count": 1, "consider_in_album": False},
     ]
     assert SENTINEL_TEXT not in response.text
 
@@ -521,6 +516,151 @@ async def test_delete_is_204_then_404(
     assert (await client.delete(f"/persons/{anna.id}")).status_code == 204
     assert (await client.delete(f"/persons/{anna.id}")).status_code == 404
     assert await _count(db_session, PersonReference) == 0
+
+
+# --- PUT /persons/{id}/consider-in-album ------------------------------------------------------
+
+
+async def test_consider_in_album_put_is_strict_and_persists(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    photo = await lay.photo(await lay.project(), "a")
+    await db_session.commit()
+    anna = await _define(db_session, "Anna", 0, photo)
+
+    response = await client.put(
+        f"/persons/{anna.id}/consider-in-album", json={"consider_in_album": True}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": anna.id,
+        "name": "Anna",
+        "reference_count": 1,
+        "consider_in_album": True,
+    }
+    listing = await client.get("/persons")
+    assert listing.json()[0]["consider_in_album"] is True
+
+    off = await client.put(
+        f"/persons/{anna.id}/consider-in-album", json={"consider_in_album": False}
+    )
+
+    assert off.status_code == 200
+    assert off.json()["consider_in_album"] is False
+    assert await _count(db_session, FeedbackEvent) == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"consider_in_album": "true"},
+        {"consider_in_album": "false"},
+        {"consider_in_album": 1},
+        {"consider_in_album": 0},
+        {"consider_in_album": None},
+        {"consider_in_album": True, "user_id": 1},
+        {"consider_in_album": True, "person_id": 1},
+    ],
+)
+async def test_consider_in_album_put_rejects_non_bool_and_smuggled_fields(
+    client: httpx.AsyncClient,
+    lay: Lay,
+    db_session: AsyncSession,
+    body: dict[str, Any],
+) -> None:
+    photo = await lay.photo(await lay.project(), "a")
+    await db_session.commit()
+    anna = await _define(db_session, "Anna", 0, photo)
+
+    response = await client.put(f"/persons/{anna.id}/consider-in-album", json=body)
+
+    assert response.status_code == 422
+    assert (await client.get("/persons")).json()[0]["consider_in_album"] is False
+
+
+async def test_consider_in_album_put_for_unknown_person_is_404(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    await lay.project()
+    await db_session.commit()
+
+    response = await client.put("/persons/4711/consider-in-album", json={"consider_in_album": True})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == persons_module.PersonNotFound.detail
+    assert await _count(db_session, Person) == 0
+
+
+async def test_consider_in_album_writes_inside_the_person_write_lock(
+    client: httpx.AsyncClient,
+    lay: Lay,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 0689: Die Markierung schreibt unter derselben Schreibsperre wie die uebrigen
+    Personen-Schreibwege - die Speicherung geschieht, waehrend die Sperre gehalten wird."""
+    photo = await lay.photo(await lay.project(), "a")
+    await db_session.commit()
+    anna = await _define(db_session, "Anna", 0, photo)
+    lock = asyncio.Lock()
+    held_while_writing: list[bool] = []
+    original = persons_api.set_consider_in_album
+
+    async def observed(session: AsyncSession, person_id: int, value: bool) -> bool:
+        held_while_writing.append(lock.locked())
+        return await original(session, person_id, value)
+
+    monkeypatch.setattr(persons_api, "person_write_lock", lock)
+    monkeypatch.setattr(persons_api, "set_consider_in_album", observed)
+
+    response = await client.put(
+        f"/persons/{anna.id}/consider-in-album", json={"consider_in_album": True}
+    )
+
+    assert response.status_code == 200
+    assert held_while_writing == [True]
+    assert not lock.locked()
+
+
+async def test_the_consider_in_album_endpoint_requires_a_token(
+    api_client: httpx.AsyncClient,
+) -> None:
+    response = await api_client.put(
+        "/persons/1/consider-in-album", json={"consider_in_album": True}
+    )
+
+    assert response.status_code == 401
+
+
+async def test_a_31st_person_can_be_created(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    user = await _user(db_session)
+    project = await lay.project()
+    green = await lay.photo(project, "gruen", GREEN)
+    await db_session.commit()
+    for index in range(30):
+        photo = await lay.photo(project, f"bestand-{index}", None)
+        await db_session.commit()
+        await create_person(
+            db_session,
+            name=f"Bestand {index}",
+            embedding=face_embedding(index + 2),
+            face_box=face_box(0),
+            model_key=MODEL_KEY,
+            photo_id=photo.id,
+            user_id=user.id,
+        )
+        await db_session.commit()
+
+    response = await client.post(
+        "/persons", json={"name": "Die 31.", "photo_id": green.id, "face_index": 0}
+    )
+
+    assert response.status_code == 201, response.text
+    assert await _count(db_session, Person) == 31
 
 
 # --- PUT /photos/{id}/persons/{pid} ---------------------------------------------------------
@@ -685,12 +825,11 @@ async def test_the_filter_combines_with_the_rating_filter(
 @pytest.mark.parametrize(
     "params",
     [
-        [("person_id", 1), ("person_id", 1), ("person_id", 2)],
         [("person_id", 0)],
         [("person_id", -1)],
         [("person_id", 1_000_000_001)],
     ],
-    ids=["drei-werte", "null", "negativ", "zu-gross"],
+    ids=["null", "negativ", "zu-gross"],
 )
 async def test_the_filter_is_bounded(
     client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession, params: list[Any]
@@ -703,6 +842,20 @@ async def test_the_filter_is_bounded(
     assert response.status_code == 422
 
 
+async def test_the_filter_accepts_one_hundred_values_and_rejects_one_hundred_one(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    project = await lay.project()
+    await db_session.commit()
+    url = f"/projects/{project.id}/photos"
+
+    hundred = await client.get(url, params=[("person_id", 1)] * 100)
+    too_many = await client.get(url, params=[("person_id", 1)] * 101)
+
+    assert hundred.status_code == 200
+    assert too_many.status_code == 422
+
+
 async def test_an_unknown_person_id_gives_an_empty_list(
     client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
 ) -> None:
@@ -712,6 +865,146 @@ async def test_an_unknown_person_id_gives_an_empty_list(
 
     assert response.status_code == 200
     assert response.json() == {"items": [], "total": 0}
+
+
+async def test_the_person_filter_is_and_over_three_persons(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    project = await lay.project()
+    anchor = await lay.photo(await lay.project("Anker"), "anker")
+    await db_session.commit()
+    anna = await _define(db_session, "Anna", 0, anchor)
+    berta = await _define(db_session, "Berta", 1, anchor)
+    clara = await _define(db_session, "Clara", 2, anchor)
+    all_three = await lay.photo(project, "alle")
+    two = await lay.photo(project, "zwei")
+    await db_session.flush()
+    for photo, persons in (
+        (all_three, (anna, berta, clara)),
+        (two, (anna, berta)),
+    ):
+        for person in persons:
+            db_session.add(
+                PhotoPersonDetection(photo_id=photo.id, person_id=person.id, computed_at=NOW)
+            )
+    await db_session.commit()
+
+    response = await client.get(
+        f"/projects/{project.id}/photos",
+        params=[
+            ("person_id", anna.id),
+            ("person_id", berta.id),
+            ("person_id", clara.id),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [all_three.id]
+
+
+@contextmanager
+def _count_selects() -> Iterator[list[str]]:
+    statements: list[str] = []
+
+    def _listener(
+        _conn: Any, _cursor: Any, statement: str, _params: Any, _context: Any, _many: bool
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _listener)
+    try:
+        yield statements
+    finally:
+        event.remove(Engine, "before_cursor_execute", _listener)
+
+
+async def test_the_select_count_does_not_grow_with_the_number_of_filtered_persons(
+    client: httpx.AsyncClient, lay: Lay, db_session: AsyncSession
+) -> None:
+    """Spec 0689 S4: Die UND-Verknuepfung ist EINE gruppierte Abfrage - mit 30 Personen im
+    Filter laufen an beiden Lesepfaden genau so viele SELECTs wie mit einer."""
+    project = await lay.project()
+    await db_session.commit()
+    user = await _user(db_session)
+    persons = []
+    anchor_project = await lay.project("Anker")
+    for index in range(30):
+        own_anchor = await lay.photo(anchor_project, f"anker-{index}", None)
+        await db_session.commit()
+        persons.append(
+            await create_person(
+                db_session,
+                name=f"Person {index}",
+                embedding=face_embedding(index + 2),
+                face_box=face_box(0),
+                model_key=MODEL_KEY,
+                photo_id=own_anchor.id,
+                user_id=user.id,
+            )
+        )
+        await db_session.commit()
+    photo = await lay.photo(project, "alle")
+    await db_session.flush()
+    for person in persons:
+        db_session.add(
+            PhotoPersonDetection(photo_id=photo.id, person_id=person.id, computed_at=NOW)
+        )
+    await db_session.commit()
+
+    counts: dict[tuple[str, int], int] = {}
+    for size in (1, 30):
+        params = [("person_id", person.id) for person in persons[:size]]
+        for label, path in (
+            ("liste", f"/projects/{project.id}/photos"),
+            ("stelle", f"/projects/{project.id}/photos/{photo.id}/sequence-position"),
+        ):
+            with _count_selects() as statements:
+                response = await client.get(path, params=params)
+            assert response.status_code == 200, response.text
+            counts[(label, size)] = len(statements)
+        listing = await client.get(f"/projects/{project.id}/photos", params=params)
+        assert [item["id"] for item in listing.json()["items"]] == [photo.id]
+
+    assert counts[("liste", 1)] == counts[("liste", 30)]
+    assert counts[("stelle", 1)] == counts[("stelle", 30)]
+
+
+async def test_creating_marking_and_removing_log_no_name_and_no_feature(
+    client: httpx.AsyncClient,
+    lay: Lay,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Spec 0689 S3: Anlegen, Umschalten der Markierung und Entfernen schreiben weder den Namen
+    noch einen Merkmalswert in ein Log - auf keiner Stufe."""
+    name = "Zebulon Geheimname"
+    green = await lay.photo(await lay.project(), "gruen", GREEN)
+    await db_session.commit()
+    caplog.set_level("DEBUG")
+
+    created = await client.post(
+        "/persons", json={"name": name, "photo_id": green.id, "face_index": 0}
+    )
+    assert created.status_code == 201, created.text
+    person_id = created.json()["person"]["id"]
+    for value in (True, False):
+        toggled = await client.put(
+            f"/persons/{person_id}/consider-in-album", json={"consider_in_album": value}
+        )
+        assert toggled.status_code == 200
+    assert (await client.delete(f"/persons/{person_id}")).status_code == 204
+
+    # Nur die Logger der Anwendung: Der SQLite-Treiber der Tests protokolliert auf DEBUG seine
+    # gebundenen Parameter; in Betrieb laeuft asyncpg ohne solche Zeilen.
+    logged = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("photosort")
+    )
+    assert name not in logged
+    assert "Zebulon" not in logged
+    for value in face_embedding(0)[:4]:
+        if value != 0.0:
+            assert repr(value) not in logged
 
 
 # --- Laufzusammenfassung --------------------------------------------------------------------
@@ -1256,6 +1549,11 @@ async def test_no_person_endpoint_moves_the_draft_but_the_next_rebuild_does(
     Haelfte allein auch bei einem Vorschlag bestuende, der Personen nie liest."""
     anchor = await stack.photo(await stack.project("Anker"), "anker", ANCHOR)
     anna = await stack.define("Anna", 0, anchor)
+    if action != "festlegen":
+        marked = await stack.client.put(
+            f"/persons/{anna}/consider-in-album", json={"consider_in_album": True}
+        )
+        assert marked.is_success, marked.text
     lay = await _DraftLay().build(stack, stale)
     weak = lay.photos["weak"]
     if anna_on_weak_before:
@@ -1267,6 +1565,12 @@ async def test_no_person_endpoint_moves_the_draft_but_the_next_rebuild_does(
         response = await stack.client.post(
             "/persons", json={"name": "Berta", "photo_id": weak, "face_index": 0}
         )
+        assert response.status_code == 201, response.text
+        berta = response.json()["person"]["id"]
+        marked = await stack.client.put(
+            f"/persons/{berta}/consider-in-album", json={"consider_in_album": True}
+        )
+        assert marked.is_success, marked.text
     elif action == "referenz":
         response = await stack.client.post(
             f"/persons/{anna}/references", json={"photo_id": weak, "face_index": 0}
@@ -1406,7 +1710,7 @@ async def test_two_assignments_at_the_cap_minus_one_learn_exactly_once(
     assert await _references_of(stack, anna) == 2
 
 
-async def test_two_definitions_at_once_with_one_person_create_exactly_one(
+async def test_two_definitions_at_once_with_different_names_create_both(
     stack: PersonStack, recording_lock: RecordingLock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     anchor = await stack.photo(await stack.project("Anker"), "anker", ANCHOR)
@@ -1426,8 +1730,8 @@ async def test_two_definitions_at_once_with_one_person_create_exactly_one(
         ),
     )
 
-    assert sorted([first.status_code, second.status_code]) == [201, 409]
-    assert await stack.count(Person) == 2
+    assert sorted([first.status_code, second.status_code]) == [201, 201]
+    assert await stack.count(Person) == 3
 
 
 async def test_a_revocation_racing_an_assignment_ends_in_a_serial_order(

@@ -217,8 +217,9 @@ export interface paths {
         };
         /**
          * Get Persons
-         * @description Die festgelegten Personen nach Slot. `reference_count` zaehlt nur gezeigte Gesichter des
-         *     aktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht erkannt.
+         * @description Die festgelegten Personen in `Person.id`-Reihenfolge. `reference_count` zaehlt nur gezeigte
+         *     Gesichter des aktuellen Modells; `0` heisst: ohne neues gezeigtes Gesicht wird die Person nicht
+         *     erkannt.
          */
         get: operations["get_persons_persons_get"];
         put?: never;
@@ -226,8 +227,8 @@ export interface paths {
          * Post Person
          * @description Legt eine Person NUR zusammen mit ihrer ersten Referenz an - dem Gesicht unter
          *     `face_index` auf der Display-Variante des Fotos - und ordnet ihr dieses Gesicht auf dem Foto per
-         *     Korrektur zu. Hoechstens zwei Personen, kein Name doppelt (nach NFC und `casefold`); ein
-         *     gleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht der
+         *     Korrektur zu. Beliebig viele Personen, kein Name doppelt (nach NFC und `casefold`); ein
+         *     gleichzeitiges Anlegen ergibt `409`, nie `500`. Abgelehnt (`409`) auch, wenn das Gesicht einer
          *     anderen Person gleicht oder ihr auf diesem Foto schon gehoert. Keine Zahl, keine Schwelle in
          *     Eingabe oder Antwort.
          */
@@ -259,6 +260,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/persons/{person_id}/consider-in-album": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Consider In Album
+         * @description Setzt die globale Markierung einer Person fuer den Auswahlvorschlag. Ein gezieltes UPDATE
+         *     auf genau diese Zeile; eine unbekannte Person ergibt `404` vor jedem Schreiben. Kein
+         *     FeedbackEvent, kein Neuaufbau-Ausloeser - die Wirkung tritt beim naechsten Lauf oder
+         *     Neuaufbau ein.
+         */
+        put: operations["put_consider_in_album_persons__person_id__consider_in_album_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/persons/{person_id}/references": {
         parameters: {
             query?: never;
@@ -271,8 +295,8 @@ export interface paths {
         /**
          * Post Reference
          * @description Zeigt ein weiteres Gesicht einer Person und ordnet sie diesem Foto zugleich per Korrektur
-         *     zu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht der anderen
-         *     Person gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der
+         *     zu. Abgelehnt (`409`), wenn diese Person hier schon ein Gesicht hat, das Gesicht einer
+         *     anderen Person gleicht oder auf diesem Foto ihr gehoert, oder das Merkmal ungueltig ist. An der
          *     Obergrenze gezeigter Gesichter wird nur benannt (`learned: false`), PhotoSort lernt dann
          *     nicht. Schreibt kein Nacharbeits-Ereignis.
          */
@@ -2769,6 +2793,11 @@ export interface components {
              */
             days: string[];
         };
+        /** ConsiderInAlbumIn */
+        ConsiderInAlbumIn: {
+            /** Consider In Album */
+            consider_in_album: boolean;
+        };
         /**
          * CostByPurposeOut
          * @description `has_unrecorded_runs` ist wahr, wenn mindestens einer der beiden Befunde zutrifft (beim
@@ -3820,6 +3849,8 @@ export interface components {
         };
         /** PersonOut */
         PersonOut: {
+            /** Consider In Album */
+            consider_in_album: boolean;
             /** Id */
             id: number;
             /** Name */
@@ -5174,6 +5205,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_consider_in_album_persons__person_id__consider_in_album_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsiderInAlbumIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonOut"];
+                };
             };
             /** @description Validation Error */
             422: {

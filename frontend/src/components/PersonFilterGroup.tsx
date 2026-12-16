@@ -14,7 +14,8 @@ interface PersonFilterGroupProps {
 
 /**
  * Die beschriftete zweite Filterdimension (Design-System: "Beschriftete Filtergruppe"): "Alle",
- * je Person ihr Name, "Beide" nur bei zwei Personen. Genau ein Eintrag ist aktiv. Unter `sm` ein
+ * danach jede Person in `GET /persons`-Reihenfolge. Mehrere Personen sind gleichzeitig wählbar und
+ * UND-verknüpft; "Alle" ist genau bei leerer Auswahl gedrückt und setzt sie leer. Unter `sm` ein
  * eigener waagerechter Scrollbereich; Namen werden nie gekürzt und nur als Textknoten gerendert.
  */
 export function PersonFilterGroup({
@@ -31,28 +32,14 @@ export function PersonFilterGroup({
   if (persons === undefined || persons.length === 0) {
     return null
   }
-  const both = persons.length === 2 ? persons.map((person) => person.id) : null
-  const isBoth = both !== null && selected.length === 2
-  const entries: { key: string; label: string; ariaLabel?: string; ids: number[] }[] = [
-    { key: 'alle', label: 'Alle', ids: [] },
-    ...persons.map((person) => ({ key: `p${person.id}`, label: person.name, ids: [person.id] })),
-  ]
-  if (both !== null) {
-    entries.push({
-      key: 'beide',
-      label: 'Beide',
-      ariaLabel: `Beide: ${persons[0].name} und ${persons[1].name}`,
-      ids: both,
-    })
-  }
-  function isActive(ids: number[]): boolean {
-    if (ids.length === 2) {
-      return isBoth
-    }
-    if (ids.length === 0) {
-      return selected.length === 0
-    }
-    return selected.length === 1 && selected[0] === ids[0]
+  const list = persons
+  const active = new Set(selected)
+  function toggle(id: number): void {
+    onChange(
+      list
+        .filter((person) => (person.id === id ? !active.has(person.id) : active.has(person.id)))
+        .map((person) => person.id),
+    )
   }
   return (
     <div className="flex flex-col" data-person-filter>
@@ -67,20 +54,32 @@ export function PersonFilterGroup({
         aria-labelledby={labelId}
         className="-mb-2 flex gap-2 overflow-x-auto py-2 sm:flex-wrap sm:overflow-x-visible"
       >
-        {entries.map((entry) => (
-          <Button
-            key={entry.key}
-            type="button"
-            size="sm"
-            variant={isActive(entry.ids) ? 'default' : 'outline'}
-            aria-pressed={isActive(entry.ids)}
-            aria-label={entry.ariaLabel}
-            onClick={() => onChange(entry.ids)}
-            className="shrink-0 whitespace-nowrap"
-          >
-            {entry.label}
-          </Button>
-        ))}
+        <Button
+          type="button"
+          size="sm"
+          variant={selected.length === 0 ? 'default' : 'outline'}
+          aria-pressed={selected.length === 0}
+          onClick={() => onChange([])}
+          className="shrink-0 whitespace-nowrap"
+        >
+          Alle
+        </Button>
+        {persons.map((person) => {
+          const pressed = active.has(person.id)
+          return (
+            <Button
+              key={person.id}
+              type="button"
+              size="sm"
+              variant={pressed ? 'default' : 'outline'}
+              aria-pressed={pressed}
+              onClick={() => toggle(person.id)}
+              className="shrink-0 whitespace-nowrap"
+            >
+              {person.name}
+            </Button>
+          )
+        })}
       </div>
     </div>
   )

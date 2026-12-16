@@ -15,11 +15,10 @@ import type {
 /** Die wörtlichen `detail`-Texte, an denen die Oberfläche einen `409` unterscheidet. Sie stehen im
  * Backend als Klassen in `persons.py` - eine Änderung dort bricht die Tests hier. */
 export const PERSON_REFUSALS = {
-  limitReached: 'Es sind bereits zwei Personen festgelegt.',
   duplicateName: 'Eine Person mit diesem Namen gibt es schon.',
   faceNotFound: 'An dieser Stelle ist auf dem Foto kein Gesicht mehr zu finden.',
   faceAlreadyOnPhoto: 'Diese Person hat auf diesem Foto schon ein Gesicht.',
-  faceOfOtherPerson: 'Dieses Gesicht gehört auf diesem Foto schon der anderen Person.',
+  faceOfOtherPerson: 'Dieses Gesicht gehört auf diesem Foto schon einer anderen Person.',
 } as const
 
 export function listPersons(): Promise<PersonOut[]> {
@@ -46,6 +45,14 @@ export function addReference(
     method: 'POST',
     pathParams: { person_id: personId },
     body: { photo_id: photoId, face_index: faceIndex },
+  })
+}
+
+export function setConsiderInAlbum(personId: number, considerInAlbum: boolean): Promise<PersonOut> {
+  return apiFetch('/persons/{person_id}/consider-in-album', {
+    method: 'PUT',
+    pathParams: { person_id: personId },
+    body: { consider_in_album: considerInAlbum },
   })
 }
 

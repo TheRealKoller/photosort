@@ -53,6 +53,7 @@ from photosort.persons import (
     create_person,
     delete_person,
     load_effective_persons,
+    set_consider_in_album,
     set_correction,
 )
 from photosort.remote_classification import RemoteClassification
@@ -458,23 +459,32 @@ async def _selection_positions(session: AsyncSession, run: CriterionScoringRun) 
     return {photo_id: position for photo_id, position in rows}
 
 
-@pytest.mark.parametrize("recognised", [True, False], ids=["erkannt", "unbekannt"])
+@pytest.mark.parametrize(
+    ("recognised", "marked"),
+    [(True, True), (False, True), (True, False)],
+    ids=["erkannt", "unbekannt", "erkannt-unmarkiert"],
+)
 async def test_the_first_run_of_a_project_already_considers_its_own_recognitions(
-    db_session: AsyncSession, tmp_path: Path, recognised: bool
+    db_session: AsyncSession, tmp_path: Path, recognised: bool, marked: bool
 ) -> None:
     """Vor diesem Lauf gibt es keine Erkennung. Steht der rangschwaechere Traeger von Anna im
     Vorschlag, ist er nach der Phase `persons` gerechnet; die Gegenprobe mit einem unbekannten
-    Gesicht gibt den Platz dem staerkeren Bild."""
+    Gesicht gibt den Platz dem staerkeren Bild. Spec 0689: Ohne die Markierung "Im Album
+    beruecksichtigen" wird Anna zwar erkannt, der Vorschlag ist aber derselbe wie ohne Person."""
     lay, strong, weak = await _draft_lay(db_session, tmp_path)
-    await _define(db_session, ANNA, 0, lay.anchor, lay.user)
+    anna = await _define(db_session, ANNA, 0, lay.anchor, lay.user)
+    if marked:
+        assert await set_consider_in_album(db_session, anna.id, True)
+        await db_session.commit()
     faces = [face_embedding(0)] if recognised else UNKNOWN_FACES
     analyzer = FakeFaceAnalyzer({RED: [], GREEN: faces})
 
     run = await _run(db_session, lay.project, lay.scoring_run, tmp_path, lambda: analyzer)
 
     assert run.status is ScanStatus.SUCCESS
+    assert bool(await _detections(db_session)) is recognised
     assert await _selection_positions(db_session, run) == (
-        {weak.id: 1} if recognised else {strong.id: 1}
+        {weak.id: 1} if recognised and marked else {strong.id: 1}
     )
 
 
@@ -486,6 +496,7 @@ async def test_without_the_phase_the_draft_still_considers_the_standing_detectio
     Zweig, den ein frueher Ruecksprung mitnaehme. Die alte Erkennung zaehlt."""
     lay, _strong, weak = await _draft_lay(db_session, tmp_path)
     anna = await _define(db_session, ANNA, 0, lay.anchor, lay.user)
+    assert await set_consider_in_album(db_session, anna.id, True)
     await _old_detection(db_session, weak, anna)
     builder: Callable[[], FaceAnalyzerLike] = ExplodingAnalyzer
     if lage == "nur-fremdes-modell":
@@ -990,7 +1001,9 @@ async def test_the_log_carries_no_name_and_no_embedding_value(
 # --- Nur lokal ----------------------------------------------------------------------------------
 
 
-async def _cloud_twin(cache_dir: Path, *, with_persons: bool) -> tuple[list[Any], list[Any]]:
+async def _cloud_twin(
+    cache_dir: Path, *, with_persons: bool, marked: bool = False
+) -> tuple[list[Any], list[Any]]:
     category_calls: list[tuple[str, str, int]] = []
     landmark_calls: list[tuple[str, str, str]] = []
     async with _fresh_session() as session:
@@ -998,8 +1011,11 @@ async def _cloud_twin(cache_dir: Path, *, with_persons: bool) -> tuple[list[Any]
         for index, color in enumerate((RED, GREEN)):
             await _photo(session, lay.project, cache_dir, f"p{index}", color)
         if with_persons:
-            await _define(session, ANNA, 0, lay.anchor, lay.user)
-            await _define(session, BERTA, 1, lay.anchor, lay.user)
+            for name, axis in ((ANNA, 0), (BERTA, 1)):
+                person = await _define(session, name, axis, lay.anchor, lay.user)
+                if marked:
+                    assert await set_consider_in_album(session, person.id, True)
+            await session.commit()
         analyzer = FakeFaceAnalyzer(
             {RED: [face_embedding(0), face_embedding(1)], GREEN: [face_embedding(1)]}
         )
@@ -1031,6 +1047,45 @@ async def test_the_cloud_sees_the_same_requests_with_and_without_persons(tmp_pat
     assert with_persons == without_persons
     assert with_persons[0], "die Kategorie-Doubles wurden gerufen"
     assert with_persons[1], "die Sehenswuerdigkeits-Doubles wurden gerufen"
+
+
+async def test_recognising_a_marked_person_logs_no_name_and_no_feature(
+    db_session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 0689 S3: Ein Lauf, der eine markierte Person erkennt und den Vorschlag rechnet,
+    schreibt weder ihren Namen noch einen Merkmalswert in ein Log."""
+    caplog.set_level("DEBUG")
+    lay, _strong, _weak = await _draft_lay(db_session, tmp_path)
+    anna = await _define(db_session, ANNA, 0, lay.anchor, lay.user)
+    assert await set_consider_in_album(db_session, anna.id, True)
+    await db_session.commit()
+    analyzer = FakeFaceAnalyzer({RED: [], GREEN: [face_embedding(0)]})
+
+    run = await _run(db_session, lay.project, lay.scoring_run, tmp_path, lambda: analyzer)
+
+    assert run.status is ScanStatus.SUCCESS
+    assert await _detections(db_session)
+    # Nur die Logger der Anwendung, nicht der SQLite-Treiber der Tests mit seinen Parametern.
+    logged = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("photosort")
+    )
+    assert caplog.records, "der Lauf hat ueberhaupt protokolliert"
+    assert ANNA not in logged
+    for value in face_embedding(0):
+        if value != 0.0:
+            assert repr(value) not in logged
+
+
+async def test_the_cloud_sees_the_same_requests_with_marking_on_and_off(tmp_path: Path) -> None:
+    """Spec 0689 S5: Die Markierung "Im Album berücksichtigen" wird erst nach allen Cloud-Phasen
+    gelesen - mit und ohne Markierung gehen dieselben Anfragen an beide Cloud-Pfade, und die
+    Erkennung findet dieselben Personen."""
+    marked = await _cloud_twin(tmp_path / "an", with_persons=True, marked=True)
+    unmarked = await _cloud_twin(tmp_path / "aus", with_persons=True, marked=False)
+
+    assert marked == unmarked
+    assert marked[0], "die Kategorie-Doubles wurden gerufen"
+    assert marked[1], "die Sehenswuerdigkeits-Doubles wurden gerufen"
 
 
 # --- Kein Motiv ---------------------------------------------------------------------------------

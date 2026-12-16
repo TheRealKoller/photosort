@@ -1,5 +1,5 @@
-"""Die beiden benannten Personen: festlegen, gezeigte Gesichter, Korrekturen, entfernen, und die
-wirksame Zuordnung.
+"""Die benannten Personen: festlegen, gezeigte Gesichter, Korrekturen, entfernen, Markierung,
+und die wirksame Zuordnung.
 
 DIE EINE STELLE fuer die wirksame Zuordnung: `effective_person_assignments()` ist das einzige
 SQL-Konstrukt, in dem die Korrekturspalte in die Zuordnung eines Fotos eingeht - Korrektur vor
@@ -49,8 +49,6 @@ from photosort.person_matching import (
     validated_embedding,
 )
 
-MAX_PERSONS = 2
-PERSON_SLOTS = (1, 2)
 MAX_NAME_CODE_POINTS = 40
 
 Origin = Literal["recognized", "corrected"]
@@ -81,10 +79,6 @@ class InvalidPersonName(PersonRefusal):
     )
 
 
-class PersonLimitReached(PersonRefusal):
-    detail = "Es sind bereits zwei Personen festgelegt."
-
-
 class DuplicatePersonName(PersonRefusal):
     detail = "Eine Person mit diesem Namen gibt es schon."
 
@@ -102,7 +96,7 @@ class InvalidEmbedding(PersonRefusal):
 
 
 class ResemblesOtherPerson(PersonRefusal):
-    detail = "Dieses Gesicht gleicht der anderen Person und wird deshalb nicht übernommen."
+    detail = "Dieses Gesicht gleicht einer anderen Person und wird deshalb nicht übernommen."
 
 
 class FaceAlreadyAssignedOnPhoto(PersonRefusal):
@@ -110,7 +104,7 @@ class FaceAlreadyAssignedOnPhoto(PersonRefusal):
 
 
 class FaceAssignedToOtherPerson(PersonRefusal):
-    detail = "Dieses Gesicht gehört auf diesem Foto schon der anderen Person."
+    detail = "Dieses Gesicht gehört auf diesem Foto schon einer anderen Person."
 
 
 class PersonNotFound(PersonRefusal):
@@ -131,6 +125,7 @@ class PersonSummary:
     id: int
     name: str
     reference_count: int
+    consider_in_album: bool
 
 
 # --- Name --------------------------------------------------------------------------------------
@@ -203,8 +198,8 @@ def effective_person_assignments() -> Subquery:
 async def load_effective_persons(
     session: AsyncSession, photo_ids: Iterable[int]
 ) -> dict[int, list[PersonAssignment]]:
-    """Je Foto die wirksam zugeordneten Personen, nach Slot. Ein Foto ohne Zuordnung fehlt im
-    Ergebnis. Eine leere Id-Liste fragt die Datenbank gar nicht."""
+    """Je Foto die wirksam zugeordneten Personen, nach `Person.id`. Ein Foto ohne Zuordnung fehlt
+    im Ergebnis. Eine leere Id-Liste fragt die Datenbank gar nicht."""
     ids = list(photo_ids)
     if not ids:
         return {}
@@ -216,7 +211,7 @@ async def load_effective_persons(
             )
             .join(Person, Person.id == effective.c.person_id)
             .where(effective.c.photo_id.in_(ids))
-            .order_by(effective.c.photo_id, Person.slot)
+            .order_by(effective.c.photo_id, Person.id)
         )
     ).all()
     result: dict[int, list[PersonAssignment]] = {}
@@ -296,7 +291,7 @@ async def assigned_face_boxes(
 
 
 async def list_persons(session: AsyncSession, *, model_key: str) -> list[PersonSummary]:
-    """Alle Personen nach Slot, gezaehlt werden nur Referenzen des aktuellen `model_key`."""
+    """Alle Personen nach `Person.id`, gezaehlt werden nur Referenzen des aktuellen `model_key`."""
     counts = (
         select(PersonReference.person_id, func.count().label("reference_count"))
         .where(PersonReference.model_key == model_key)
@@ -305,14 +300,24 @@ async def list_persons(session: AsyncSession, *, model_key: str) -> list[PersonS
     )
     rows = (
         await session.execute(
-            select(Person.id, Person.name, func.coalesce(counts.c.reference_count, 0))
+            select(
+                Person.id,
+                Person.name,
+                func.coalesce(counts.c.reference_count, 0),
+                Person.consider_in_album,
+            )
             .outerjoin(counts, counts.c.person_id == Person.id)
-            .order_by(Person.slot)
+            .order_by(Person.id)
         )
     ).all()
     return [
-        PersonSummary(id=person_id, name=name, reference_count=int(count))
-        for person_id, name, count in rows
+        PersonSummary(
+            id=person_id,
+            name=name,
+            reference_count=int(count),
+            consider_in_album=bool(consider_in_album),
+        )
+        for person_id, name, count, consider_in_album in rows
     ]
 
 
@@ -341,11 +346,30 @@ async def current_centroids(
     return centroids
 
 
+async def album_considered_person_ids(session: AsyncSession) -> set[int]:
+    """Die fuer den Auswahlvorschlag markierten Personen-Ids - nur diese eine Lesestelle."""
+    return set(
+        (await session.execute(select(Person.id).where(Person.consider_in_album.is_(True))))
+        .scalars()
+        .all()
+    )
+
+
+async def set_consider_in_album(
+    session: AsyncSession, person_id: int, consider_in_album: bool
+) -> bool:
+    """Setzt die Markierung gezielt an genau einer Personen-Zeile. `False`, wenn es die Person
+    nicht gibt; ein fehlender Treffer legt nichts an und belebt nichts wieder."""
+    result = await session.execute(
+        sql_update(Person)
+        .where(Person.id == person_id)
+        .values(consider_in_album=consider_in_album)
+        .execution_options(synchronize_session="fetch")
+    )
+    return cast(CursorResult[Any], result).rowcount == 1
+
+
 # --- Festlegen und Referenzen ------------------------------------------------------------------
-
-
-async def taken_slots(session: AsyncSession) -> set[int]:
-    return set((await session.execute(select(Person.slot))).scalars().all())
 
 
 async def name_taken(session: AsyncSession, name_key: str) -> bool:
@@ -356,6 +380,7 @@ async def name_taken(session: AsyncSession, name_key: str) -> bool:
 async def _refuse_if_like_the_other(
     session: AsyncSession, embedding: Sequence[float], *, person_id: int | None, model_key: str
 ) -> None:
+    """Lehnt eine neue Referenz ab, die irgendeiner anderen festgelegten Person zu aehnlich ist."""
     for other_id, center in (await current_centroids(session, model_key=model_key)).items():
         if other_id != person_id and conflicts_with_other_person(cosine(embedding, center)):
             raise ResemblesOtherPerson()
@@ -488,11 +513,8 @@ async def create_person(
     Gesicht (Box) auf dem Foto per Korrektur zu. `name` ist bereits durch `clean_person_name`
     gegangen.
 
-    Die Vorabpruefungen liefern die fachliche Meldung; die Constraints auf `slot` und `name_key`
-    tragen den gleichzeitigen Fall und enden beim Flush in einem `IntegrityError`."""
-    taken = await taken_slots(session)
-    if len(taken) >= MAX_PERSONS:
-        raise PersonLimitReached()
+    Die Vorabpruefungen liefern die fachliche Meldung; der Constraint auf `name_key` traegt den
+    gleichzeitigen Fall und endet beim Flush in einem `IntegrityError`."""
     name_key = person_name_key(name)
     if await name_taken(session, name_key):
         raise DuplicatePersonName()
@@ -500,8 +522,7 @@ async def create_person(
     await _refuse_if_like_the_other(session, checked, person_id=None, model_key=model_key)
     await _refuse_if_face_of_other(session, face_box, photo_id=photo_id, person_id=None)
 
-    slot = min(slot for slot in PERSON_SLOTS if slot not in taken)
-    person = Person(slot=slot, name=name, name_key=name_key)
+    person = Person(name=name, name_key=name_key, consider_in_album=False)
     session.add(person)
     await session.flush()
     reference = await _store_reference(
@@ -534,8 +555,8 @@ async def assign_face(
     Box ohne Referenz.
 
     Reihenfolge der Pruefungen: Person vorhanden, schon eine Korrektur-Box dieser Person auf dem
-    Foto, Merkmal und Box gueltig, gleicht der anderen Person, Gesicht der anderen Person auf
-    diesem Foto, Obergrenze (nur noch benennen). Jede Abweisung schreibt nichts."""
+    Foto, Merkmal und Box gueltig, gleicht irgendeiner anderen Person, Gesicht einer anderen Person
+    auf diesem Foto, Obergrenze (nur noch benennen). Jede Abweisung schreibt nichts."""
     if await session.get(Person, person_id) is None:
         raise PersonNotFound()
     await refuse_if_face_on_photo(session, photo_id=photo_id, person_id=person_id)

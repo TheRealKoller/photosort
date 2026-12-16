@@ -41,8 +41,8 @@ SECRET_PATH = "Geheim/Familienurlaub"
 async def _seed(session: AsyncSession) -> tuple[int, int]:
     """Alle fuenf Zustaende fuer Person 1, dazu ein fremdes Projekt mit Zeilen."""
     user = User(username="u", password_hash="h")
-    anna = Person(slot=1, name=SECRET_NAME, name_key=SECRET_NAME.casefold())
-    berta = Person(slot=2, name="Berta-Geheim", name_key="berta-geheim")
+    anna = Person(name=SECRET_NAME, name_key=SECRET_NAME.casefold())
+    berta = Person(name="Berta-Geheim", name_key="berta-geheim")
     mine = Project(name="Familienurlaub", opencloud_drive_id="d", opencloud_path=SECRET_PATH)
     other = Project(name="Fremd", opencloud_drive_id="d", opencloud_path="/fremd")
     session.add_all([user, anna, berta, mine, other])
@@ -105,6 +105,7 @@ class TestTheCounting:
         die rohe Spur zaehlt sie."""
         [counts] = count_trail([7], [(1, 7)], {(1, 7): False})
 
+        assert counts.label == "Person 7"
         assert counts.wrong == 1
         assert counts.correct == 0
 
