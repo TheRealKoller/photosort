@@ -60,17 +60,19 @@ export function usePhotoDirectEntry({
   sequence,
 }: DirectEntryOptions): DirectEntry {
   const found = photoId !== null && photos.some((photo) => photo.id === photoId)
+  const searchKey = [photoId, ratingStatus ?? null, ...personIds].join('|')
+  const [exhaustedKey, setExhaustedKey] = useState<string | null>(null)
+  const exhausted = exhaustedKey === searchKey
+  // Aus bei erschöpfter Suche: Sonst fragte sie nach dem letzten Seitenabruf erneut ab, und ein
+  // Fehler dieser überflüssigen Anfrage ersetzte das zutreffende "nicht in der Auswahl".
   const position = usePhotoSequencePositionQuery(
     projectId,
     photoId,
     ratingStatus,
     personIds,
-    !found && sequence.isSuccess && !sequence.isFetching,
+    !found && !exhausted && sequence.isSuccess && !sequence.isFetching,
   )
   const index = position.data?.index ?? null
-  const searchKey = [photoId, ratingStatus ?? null, ...personIds].join('|')
-  const [exhaustedKey, setExhaustedKey] = useState<string | null>(null)
-  const exhausted = exhaustedKey === searchKey
   // Zählt beendete Schleifen. Er steht in den Abhängigkeiten des Schleifeneffekts: Wechselt die
   // Suchlage, während eine Schleife läuft, kehrt der Effekt an der Sperre zurück - erst das Ende
   // der alten Schleife bewertet die neue Lage, sonst stünde die Seite dauerhaft auf "sucht".

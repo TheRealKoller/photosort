@@ -7,6 +7,7 @@ import { ApiError } from '../api/client'
 import * as photosApi from '../api/photos'
 import type { PhotoListOut } from '../api/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { projectPages } from '../test/fixtures'
 import { photo, renderPage, resetPhotoDetailMocks, resetPersonsMock } from '../test/photoDetailPage'
 
 vi.mock('../api/motifs')
@@ -170,26 +171,15 @@ describe('PhotoDetailPage', () => {
 
 /* specs/features/0614-fotodetail-direktlink.md — der Direkteinstieg jenseits der ersten Seite. */
 describe('PhotoDetailPage: Direkteinstieg per Link', () => {
-  /** Ein Projekt mit `total` Fotos; Foto Nr. n (1-basiert) trägt die Id `1000 + n`. */
-  function serveProject(total: number): void {
-    vi.mocked(photosApi.listPhotos).mockImplementation((_projectId, params = {}) => {
-      const offset = params.offset ?? 0
-      const count = Math.max(0, Math.min(params.limit ?? 60, total - offset))
-      return Promise.resolve({
-        items: Array.from({ length: count }, (_, i) =>
-          photo({ id: 1001 + offset + i, relative_path: `${1001 + offset + i}.jpg` }),
-        ),
-        total,
-      })
-    })
-  }
+  /** Der Pfad je Foto - der Alternativtext der Bühne. */
+  const pathById = (id: number) => ({ relative_path: `${id}.jpg` })
 
   beforeEach(() => {
     resetPhotoDetailMocks()
   })
 
   it('shows photo 150 of 400 with its counter and neighbours, searching visibly first', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
     const user = userEvent.setup()
 
@@ -209,7 +199,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   })
 
   it('opens the last photo of an incomplete last page with "next" disabled', async () => {
-    serveProject(130)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(130, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 129 })
 
     renderPage('/projects/1/photos/1130')
@@ -220,7 +210,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   })
 
   it('offers to open the photo without filter when it does not match the filter', async () => {
-    serveProject(10)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
 
     renderPage('/projects/1/photos/1500?filter=unrated')
@@ -239,7 +229,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   })
 
   it('has no "without filter" offer when no filter is active', async () => {
-    serveProject(10)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
 
     renderPage('/projects/1/photos/1500')
@@ -251,7 +241,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   })
 
   it('says the photo does not exist in this project on a 404, without any filter offer', async () => {
-    serveProject(10)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValue(
       new ApiError(404, 'Foto nicht gefunden.'),
     )
@@ -268,7 +258,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   it.each(['abc', '0', '-1', '1.5'])(
     'treats the id %j as not existing without a request',
     async (raw) => {
-      serveProject(10)
+      vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(10, pathById))
 
       renderPage(`/projects/1/photos/${raw}`)
 
@@ -281,7 +271,7 @@ describe('PhotoDetailPage: Direkteinstieg per Link', () => {
   )
 
   it('shows the error state with retry when the position request fails, then finds the photo', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400, pathById))
     vi.mocked(photosApi.getPhotoSequencePosition)
       .mockRejectedValueOnce(new ApiError(500, 'Der Server ist gerade nicht erreichbar.'))
       .mockResolvedValueOnce({ index: 149 })

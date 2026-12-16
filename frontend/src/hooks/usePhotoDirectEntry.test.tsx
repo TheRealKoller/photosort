@@ -6,29 +6,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import * as photosApi from '../api/photos'
 import * as ratingsApi from '../api/ratings'
-import type { PhotoListOut, RatingFilter } from '../api/types'
-import { makePhoto } from '../test/fixtures'
+import type { RatingFilter } from '../api/types'
+import { makePhoto, projectPages } from '../test/fixtures'
 import { makeQueryClient, queryWrapper } from '../test/render'
 import { parsePhotoId } from '../utils/photoId'
 import { type DirectEntryState, usePhotoDirectEntry } from './usePhotoDirectEntry'
-import { PHOTOS_PAGE_SIZE, usePhotoSequenceQuery, useSetRatingMutation } from './usePhotos'
+import { usePhotoSequenceQuery, useSetRatingMutation } from './usePhotos'
 
 vi.mock('../api/photos')
 vi.mock('../api/ratings')
-
-/** Ein Projekt mit `total` Fotos; Foto Nr. n (1-basiert) traegt die Id `1000 + n`. */
-function serveProject(total: number): void {
-  vi.mocked(photosApi.listPhotos).mockImplementation((_projectId, params = {}) => {
-    const offset = params.offset ?? 0
-    const limit = params.limit ?? PHOTOS_PAGE_SIZE
-    const count = Math.max(0, Math.min(limit, total - offset))
-    const page: PhotoListOut = {
-      items: Array.from({ length: count }, (_, i) => makePhoto({ id: 1001 + offset + i })),
-      total,
-    }
-    return Promise.resolve(page)
-  })
-}
 
 function requestedOffsets(): number[] {
   return vi.mocked(photosApi.listPhotos).mock.calls.map(([, params]) => params?.offset ?? 0)
@@ -86,7 +72,7 @@ beforeEach(() => {
 
 describe('usePhotoDirectEntry', () => {
   it('finds a photo on the first page without asking for its position', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
 
     const { result } = setup('1060')
 
@@ -96,7 +82,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('loads exactly one more page for the photo at index 60', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 60 })
 
     const { result } = setup('1061')
@@ -111,7 +97,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('reaches photo 150 of 400 and never reports "not in filter" on the way', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
 
     const { result, seen } = setup('1150')
@@ -122,7 +108,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('reaches the last photo of an incomplete last page', async () => {
-    serveProject(130)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(130))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 129 })
 
     const { result } = setup('1130')
@@ -132,7 +118,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('reports "not in filter" when the photo belongs to the project but not the filter', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
 
     const { result } = setup('9999', { ratingStatus: 'unrated' })
@@ -146,7 +132,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('reports "not in project" on a 404', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValue(
       new ApiError(404, 'Foto nicht gefunden.'),
     )
@@ -159,7 +145,7 @@ describe('usePhotoDirectEntry', () => {
   it.each(['abc', '0', '-1', '1.5', '1e3', '01', ' 1', '1000000001', '99999999999999999999'])(
     'treats the id %j as "not in project" without any request',
     async (raw) => {
-      serveProject(400)
+      vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
 
       const { result } = setup(raw)
 
@@ -171,15 +157,48 @@ describe('usePhotoDirectEntry', () => {
   )
 
   it('ends in "not in filter" when the data changed during the search', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
     const { result } = setup('1150')
     await waitFor(() => expect(requestedOffsets()).toEqual([0]))
     // Ab jetzt hat das Projekt nur noch 100 Fotos - das gesuchte ist verschwunden.
-    serveProject(100)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(100))
 
     await waitFor(() => expect(result.current.state).toBe('not-in-filter'))
     expect(requestedOffsets()).toEqual([0, 60])
+    expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not ask for the position again once a held-back page has exhausted the search', async () => {
+    // Die erste Seite kommt aus einem Projekt mit 400 Fotos, jede weitere verzögert aus dem
+    // inzwischen auf 100 Fotos geschrumpften - das gesuchte Foto ist verschwunden, die Suche
+    // erschöpft.
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(100))
+    const shrunk = vi.mocked(photosApi.listPhotos).getMockImplementation()!
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
+    const full = vi.mocked(photosApi.listPhotos).getMockImplementation()!
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(photosApi.listPhotos).mockImplementation(async (projectId, params) => {
+      if ((params?.offset ?? 0) === 0) {
+        return full(projectId, params)
+      }
+      await gate
+      return shrunk(projectId, params)
+    })
+    vi.mocked(photosApi.getPhotoSequencePosition)
+      .mockResolvedValueOnce({ index: 149 })
+      .mockRejectedValue(new ApiError(500, 'Interner Fehler.'))
+    const { result } = setup('1150')
+    await waitFor(() => expect(requestedOffsets()).toEqual([0, 60]))
+
+    release()
+
+    await waitFor(() => expect(result.current.state).toBe('not-in-filter'))
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+    expect(result.current.state).toBe('not-in-filter')
     expect(photosApi.getPhotoSequencePosition).toHaveBeenCalledTimes(1)
   })
 
@@ -201,7 +220,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('requests every offset exactly once under StrictMode', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 249 })
 
     const { result } = setup('1250', { strict: true })
@@ -211,7 +230,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('does not start a second loop when the position is invalidated during the search', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: 149 })
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => {
@@ -237,7 +256,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('asks for the position again after a rating invalidates the project lists', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockResolvedValue({ index: null })
     vi.mocked(ratingsApi.setRating).mockResolvedValue({} as never)
     const { result } = setup('9999', { ratingStatus: 'unrated' })
@@ -251,7 +270,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('finds a second photo whose link arrives while the search for the first is running', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockImplementation((_projectId, photoId) =>
       Promise.resolve({ index: photoId - 1001 }),
     )
@@ -285,7 +304,7 @@ describe('usePhotoDirectEntry', () => {
   })
 
   it('turns a failed position request into an error that retry recovers from', async () => {
-    serveProject(400)
+    vi.mocked(photosApi.listPhotos).mockImplementation(projectPages(400))
     vi.mocked(photosApi.getPhotoSequencePosition).mockRejectedValueOnce(
       new ApiError(500, 'Interner Fehler.'),
     )

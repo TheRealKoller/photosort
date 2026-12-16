@@ -1,4 +1,4 @@
-import type { PhotoOut, ProjectOut } from '../api/types'
+import type { ListPhotosParams, PhotoListOut, PhotoOut, ProjectOut } from '../api/types'
 
 /**
  * Gemeinsame Testfabriken des Frontends - die EINE Fundstelle (specs/architecture/
@@ -8,6 +8,10 @@ import type { PhotoOut, ProjectOut } from '../api/types'
  * Fabrik. Die Vorgaben entsprechen dem haeufigsten Aufrufer; was ein Test ausdruecklich anders
  * braucht (Kennung, Pfad, Rangzeile, Personen), steht im Test selbst.
  */
+
+/** Die Vorgabe von `limit` am Seitenabruf des Servers. Kein Import von `PHOTOS_PAGE_SIZE`: Diese
+ * Datei gehört auch zum Typprüfprojekt ohne DOM, und der Hook-Baustein zöge den Browser nach. */
+const SERVER_PAGE_LIMIT = 60
 
 /** Das Projekt-Testobjekt: alle Pflichtfelder von `ProjectOut` mit den Vorgaben der API. */
 export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
@@ -68,4 +72,24 @@ export function makePhoto(overrides: Partial<PhotoOut> = {}): PhotoOut {
 /** Foto einer Duplikat-Serie: Pfad `Reise/serie-<id>.jpg`, sonst die Vorgaben von `makePhoto`. */
 export function makeSeriesPhoto(id: number, overrides: Partial<PhotoOut> = {}): PhotoOut {
   return makePhoto({ id, relative_path: `Reise/serie-${id}.jpg`, ...overrides })
+}
+
+/**
+ * Der Seitenabruf eines Projekts mit `total` Fotos, als Implementierung für `listPhotos`: Foto
+ * Nr. n (1-basiert) trägt die Id `1000 + n`, jede Seite schneidet `offset`/`limit` daraus.
+ * `overrides` ergänzt je Id, was ein Test am Foto braucht (etwa den Pfad für den Alternativtext).
+ */
+export function projectPages(
+  total: number,
+  overrides: (id: number) => Partial<PhotoOut> = () => ({}),
+): (projectId: number, params?: ListPhotosParams) => Promise<PhotoListOut> {
+  return (_projectId, params = {}) => {
+    const offset = params.offset ?? 0
+    const count = Math.max(0, Math.min(params.limit ?? SERVER_PAGE_LIMIT, total - offset))
+    const items = Array.from({ length: count }, (_, i) => {
+      const id = 1001 + offset + i
+      return makePhoto({ id, ...overrides(id) })
+    })
+    return Promise.resolve({ items, total })
+  }
 }
