@@ -40,6 +40,9 @@ const GENERIC_ASSIGN_ERROR = 'Die Zuordnung konnte nicht gespeichert werden.'
 export function PhotoPersonsSection({ projectId, photo }: PhotoPersonsSectionProps) {
   const personsQuery = usePersonsQuery()
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const appendTriggerRef = useRef<HTMLButtonElement>(null)
+  // Höchstens ein Auswahl-Element offen: "Person ergänzen" oder die Gesichterwahl.
+  const [panel, setPanel] = useState<'append' | 'face' | null>(null)
 
   return (
     <section
@@ -73,14 +76,28 @@ export function PhotoPersonsSection({ projectId, photo }: PhotoPersonsSectionPro
         </Alert>
       ) : (
         <>
-          <PersonRows projectId={projectId} photo={photo} persons={personsQuery.data} />
+          <PersonRows
+            projectId={projectId}
+            photo={photo}
+            persons={personsQuery.data}
+            fallbackRefs={[appendTriggerRef, headingRef]}
+          />
           <AddPersonControl
             projectId={projectId}
             photo={photo}
             persons={personsQuery.data}
             headingRef={headingRef}
+            triggerRef={appendTriggerRef}
+            open={panel === 'append'}
+            onOpenChange={(next) => setPanel(next ? 'append' : null)}
           />
-          <PersonFacePicker projectId={projectId} photo={photo} persons={personsQuery.data} />
+          <PersonFacePicker
+            projectId={projectId}
+            photo={photo}
+            persons={personsQuery.data}
+            expanded={panel === 'face'}
+            onExpandedChange={(next) => setPanel(next ? 'face' : null)}
+          />
         </>
       )}
     </section>
@@ -91,12 +108,18 @@ function PersonRows({
   projectId,
   photo,
   persons,
+  fallbackRefs,
 }: {
   projectId: number
   photo: PhotoOut
   persons: PersonOut[]
+  /** Fokusziele in dieser Reihenfolge, wenn nach dem Entfernen keine Zeile mehr nachrückt. */
+  fallbackRefs: readonly RefObject<HTMLElement | null>[]
 }) {
   const controls = usePhotoPersonControls(projectId)
+  const actionRefs = useRef(new Map<number, HTMLButtonElement>())
+  /** Die zuletzt entfernte Person und ihre Stelle - Fokusziel, sobald ihre Zeile weg ist. */
+  const [removed, setRemoved] = useState<{ personId: number; index: number } | null>(null)
   const byId = new Map(persons.map((person) => [person.id, person]))
   const carried = [...photo.persons]
     .sort((left, right) => left.person_id - right.person_id)
@@ -104,6 +127,28 @@ function PersonRows({
       const person = byId.get(entry.person_id)
       return person === undefined ? [] : [{ person, entry }]
     })
+
+  // Nach "Entfernen"/"Gesicht zurücknehmen" verschwindet die Zeile samt fokussierter Schaltfläche.
+  // Der Fokus geht auf die nachrückende Zeile, sonst die vorige, sonst "Person ergänzen", sonst
+  // die Überschrift - nie auf body. Als passiver Effekt: "Person ergänzen" entsteht im selben
+  // Commit, und seine Referenz hängt erst nach den Layout-Effekten dieser Zeilen.
+  useEffect(() => {
+    if (removed === null || carried.some(({ person }) => person.id === removed.personId)) {
+      return
+    }
+    const next = carried[removed.index] ?? carried[removed.index - 1]
+    const target =
+      (next === undefined ? undefined : actionRefs.current.get(next.person.id)) ??
+      fallbackRefs.map((ref) => ref.current).find((element) => element !== null)
+    target?.focus()
+    setRemoved(null)
+  }, [removed, carried, fallbackRefs])
+
+  async function remove(personId: number, index: number): Promise<void> {
+    if (await controls.setApplies(photo.id, personId, false)) {
+      setRemoved({ personId, index })
+    }
+  }
 
   return (
     <>
@@ -115,7 +160,7 @@ function PersonRows({
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {carried.map(({ person, entry }) => {
+          {carried.map(({ person, entry }, index) => {
             const state = entry.origin
             const action = entry.face === 'shown' ? 'Gesicht zurücknehmen' : 'Entfernen'
             const faceWord =
@@ -138,12 +183,19 @@ function PersonRows({
                   </span>
                 </div>
                 <Button
+                  ref={(element) => {
+                    if (element === null) {
+                      actionRefs.current.delete(person.id)
+                    } else {
+                      actionRefs.current.set(person.id, element)
+                    }
+                  }}
                   type="button"
                   variant="outline"
                   size="sm"
                   aria-label={`${action}: ${person.name}`}
                   busy={controls.pendingIds.includes(person.id)}
-                  onClick={() => void controls.setApplies(photo.id, person.id, false)}
+                  onClick={() => void remove(person.id, index)}
                 >
                   {action}
                 </Button>
@@ -162,16 +214,20 @@ function AddPersonControl({
   photo,
   persons,
   headingRef,
+  triggerRef,
+  open,
+  onOpenChange,
 }: {
   projectId: number
   photo: PhotoOut
   persons: PersonOut[]
   headingRef: RefObject<HTMLHeadingElement | null>
+  triggerRef: RefObject<HTMLButtonElement | null>
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const panelId = useId()
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
   const [pendingPersonId, setPendingPersonId] = useState<number | null>(null)
   const [refusal, setRefusal] = useState<PersonChoiceRefusal | null>(null)
   const [restoreFocus, setRestoreFocus] = useState(false)
@@ -188,7 +244,14 @@ function AddPersonControl({
     }
     ;(triggerRef.current ?? headingRef.current)?.focus()
     setRestoreFocus(false)
-  }, [restoreFocus, headingRef, missing.length])
+  }, [restoreFocus, headingRef, triggerRef, missing.length])
+
+  // Von außen zugeklappt (die Gesichterwahl öffnet): die Meldung verwerfen.
+  useEffect(() => {
+    if (!open) {
+      setRefusal(null)
+    }
+  }, [open])
 
   if (missing.length === 0) {
     return null
@@ -199,7 +262,7 @@ function AddPersonControl({
     setRefusal(null)
     try {
       await mutation.mutateAsync(personId)
-      setOpen(false)
+      onOpenChange(false)
       setRestoreFocus(true)
     } catch (cause) {
       const detail =
@@ -214,7 +277,7 @@ function AddPersonControl({
   }
 
   function close(): void {
-    setOpen(false)
+    onOpenChange(false)
     setRefusal(null)
     setRestoreFocus(true)
   }
@@ -234,7 +297,7 @@ function AddPersonControl({
         className="self-start"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => (open ? close() : onOpenChange(true))}
       >
         Person ergänzen
       </Button>

@@ -98,12 +98,15 @@ export function PersonPhotoGroup({
     return () => observer.disconnect()
   }, [active, onActivate, person.id])
 
+  // Gemeldet wird erst, wenn die erste Seite da ist (oder die Abfrage scheiterte): Eine leere
+  // Liste während des Ladens hieße für die Großansicht "das Foto gibt es nicht", und sie schlösse.
+  const settled = group.data !== undefined || group.isError
   useEffect(() => {
     photosRef.current = photos
-    if (active) {
+    if (active && settled) {
       onPhotosChange(person.id, photos)
     }
-  }, [photos, person.id, onPhotosChange, active])
+  }, [photos, person.id, onPhotosChange, active, settled])
 
   useLayoutEffect(() => {
     if (focusIndex === null) {

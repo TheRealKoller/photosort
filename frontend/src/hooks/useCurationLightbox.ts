@@ -12,7 +12,7 @@ import { useLocation, useNavigate } from 'react-router'
  * des gefundenen Objekts, nie diesen Rohwert. Ein ungeprueft in `/photos/${…}/image` eingesetzter
  * Wert machte aus dem Bildabruf eine GET-Anfrage mit Bearer-Token an einen beliebigen API-Pfad.
  */
-function readOpenPhotoId(state: unknown): number | null {
+export function readOpenPhotoId(state: unknown): number | null {
   if (typeof state !== 'object' || state === null || !('grossansicht' in state)) {
     return null
   }

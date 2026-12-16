@@ -357,3 +357,33 @@ describe('ProjectPersonsPage - Gruppen laden erst bei Sichtbarkeit (Spec 0689)',
     await waitFor(() => expect(photosApi.listPhotos).toHaveBeenCalledTimes(30))
   })
 })
+
+describe('ProjectPersonsPage - Großansicht nach erneutem Einhängen (Spec 0689)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('hält eine gespeicherte Großansicht offen, auch wenn ihre Gruppe noch nicht sichtbar war', async () => {
+    installIntersectionObserver()
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    photosFor({ [ANNA.id]: [photo(1, [ANNA.id])], [BEN.id]: [photo(2, [BEN.id])] })
+    render(
+      withProviders(
+        <>
+          <Routes>
+            <Route path="/projects/:projectId/persons" element={<ProjectPersonsPage />} />
+          </Routes>
+          <Probe />
+        </>,
+        {
+          queryClient: makeQueryClient(),
+          initialEntries: [{ pathname: '/projects/3/persons', state: { grossansicht: 2 } }],
+        },
+      ),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByText('p2.jpg').length).toBeGreaterThan(0)
+    expect(probe.location?.state).toEqual({ grossansicht: 2 })
+  })
+})

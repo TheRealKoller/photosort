@@ -268,6 +268,9 @@ export function UnnamedFacesGroup({
                   >
                     Person wählen
                   </Button>
+                  {/* Ist die Personenwahl dieser Karte inzwischen zu (eine andere wurde geöffnet),
+                      steht ihre Ablehnung an der Karte - sonst bliebe sie unsichtbar. */}
+                  {!open && refusal !== null && <Alert>{refusal.detail}</Alert>}
                   {open && persons !== undefined && (
                     <div id={`${panelId}-${key}`}>
                       <PersonChoicePicker

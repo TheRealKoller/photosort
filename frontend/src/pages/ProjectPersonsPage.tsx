@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 
 import { ApiError } from '../api/client'
 import type { PhotoOut } from '../api/types'
@@ -10,7 +10,7 @@ import { UnnamedFacesGroup } from '../components/UnnamedFacesGroup'
 import { Alert } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Skeleton } from '../components/ui/skeleton'
-import { useCurationLightbox } from '../hooks/useCurationLightbox'
+import { readOpenPhotoId, useCurationLightbox } from '../hooks/useCurationLightbox'
 import { usePersonsQuery } from '../hooks/usePersons'
 import { useUnnamedFaces } from '../hooks/useUnnamedFaces'
 import { ROW_CARD_LIST_CLASSES } from '../utils/personOverview'
@@ -57,7 +57,7 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
   // Die Großansicht der ganzen Seite: die geladenen Fotos aller aktiven Personengruppen, nach Id
   // entdoppelt. Solange eine aktive Gruppe noch nichts gemeldet hat, gilt die Liste als ladend -
   // sonst schlösse ein nach Reload offenes Foto, bevor seine Gruppe da ist.
-  const items = useMemo(() => {
+  const loaded = useMemo(() => {
     const list = persons.data?.filter((person) => activeIds.has(person.id))
     if (list === undefined || list.some((person) => !photosByPerson.has(person.id))) {
       return undefined
@@ -74,6 +74,23 @@ function ProjectPersonsOverview({ projectId }: { projectId: number }) {
     }
     return result
   }, [persons.data, activeIds, photosByPerson])
+
+  // Eine gespeicherte Großansicht (Reload, Zurück) nennt ein Foto, dessen Gruppe womöglich noch
+  // nicht sichtbar war. Dann werden alle Gruppen aktiviert, und die Liste gilt als ladend, bis
+  // jede gemeldet hat - erst danach darf die Großansicht ein unbekanntes Foto schließen.
+  const openPhotoId = readOpenPhotoId(useLocation().state)
+  const searchingOpenPhoto =
+    openPhotoId !== null &&
+    persons.data !== undefined &&
+    loaded !== undefined &&
+    !loaded.some((photo) => photo.id === openPhotoId) &&
+    persons.data.some((person) => !activeIds.has(person.id))
+  useEffect(() => {
+    if (searchingOpenPhoto && persons.data !== undefined) {
+      setActiveIds(new Set(persons.data.map((person) => person.id)))
+    }
+  }, [searchingOpenPhoto, persons.data])
+  const items = searchingOpenPhoto ? undefined : loaded
   const lightbox = useCurationLightbox({ items, headingRef: titleRef })
 
   if (unnamed.error instanceof ApiError && unnamed.error.status === 404) {

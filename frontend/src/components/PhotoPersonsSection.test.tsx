@@ -349,6 +349,28 @@ describe('PhotoPersonsSection: Gesichterwahl', () => {
     expect(screen.queryByRole('group', { name: 'Wer ist das?' })).toBeNull()
   })
 
+  it('hält höchstens ein Auswahl-Element offen: Gesichterwahl schließt "Person ergänzen" und umgekehrt', async () => {
+    vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])
+    const user = userEvent.setup()
+
+    renderSection(photo([{ person_id: 7, origin: 'recognized', face: null }]))
+    await user.click(await screen.findByRole('button', { name: 'Person ergänzen' }))
+    expect(screen.getByRole('group', { name: 'Person ergänzen' })).toBeInTheDocument()
+
+    await openAndPick(user)
+    expect(screen.getByRole('group', { name: 'Wer ist das?' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Person ergänzen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Person ergänzen' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Person ergänzen' }))
+    expect(screen.getByRole('group', { name: 'Person ergänzen' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Wer ist das?' })).toBeNull()
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('gibt beim Zuklappen jede Blob-URL frei', async () => {
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA])
     const user = userEvent.setup()

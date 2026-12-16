@@ -72,17 +72,20 @@ export function usePhotoPersonControls(projectId: number) {
     onSuccess: (persons, vars) => storePhotoPersons(queryClient, projectId, vars.photoId, persons),
   })
 
-  async function setApplies(photoId: number, personId: number, applies: boolean): Promise<void> {
+  /** `true` nach erfolgreichem Speichern; eine Ablehnung steht danach in `error`. */
+  async function setApplies(photoId: number, personId: number, applies: boolean): Promise<boolean> {
     setPendingIds((ids) => [...ids, personId])
     setError(null)
     try {
       await mutation.mutateAsync({ photoId, personId, applies })
+      return true
     } catch (cause) {
       setError(cause instanceof ApiError && cause.detail.length > 0 ? cause.detail : GENERIC_DETAIL)
       // Die Person ist inzwischen entfernt: Die Zeile verschwindet mit der neu geladenen Liste.
       if (cause instanceof ApiError && cause.status === 404) {
         void queryClient.invalidateQueries({ queryKey: PERSONS_QUERY_KEY })
       }
+      return false
     } finally {
       setPendingIds((ids) => ids.filter((id) => id !== personId))
     }

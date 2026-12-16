@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '../api/client'
 import { deletePerson, listPersons, setConsiderInAlbum } from '../api/persons'
+import type { PersonOut } from '../api/types'
 
 /** Die festgelegten Personen - global, für alle Projekte. EIN Schlüssel, damit jede Stelle
  * (Detailansicht, Filter, `/persons`) nach einer Änderung dieselbe Liste neu lädt. */
@@ -19,7 +20,12 @@ export function useSetConsiderInAlbumMutation() {
   return useMutation({
     mutationFn: ({ personId, considerInAlbum }: { personId: number; considerInAlbum: boolean }) =>
       setConsiderInAlbum(personId, considerInAlbum),
-    onSuccess: () => {
+    // Die bestätigte Person sofort in die Liste schreiben: Sonst trüge die Karte bis zum Ende des
+    // Hintergrund-Neuladens den alten Wert, und der Schalter spränge kurz zurück.
+    onSuccess: (updated) => {
+      queryClient.setQueryData<PersonOut[]>(PERSONS_QUERY_KEY, (current) =>
+        current?.map((person) => (person.id === updated.id ? updated : person)),
+      )
       void queryClient.invalidateQueries({ queryKey: PERSONS_QUERY_KEY })
     },
   })

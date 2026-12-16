@@ -312,6 +312,23 @@ describe('PersonsPage - Im Album berücksichtigen (Spec 0689)', () => {
     expect(toggle).toBeEnabled()
   })
 
+  it('springt nach dem Speichern nicht zurück, solange die Liste im Hintergrund neu lädt', async () => {
+    const user = userEvent.setup()
+    vi.mocked(personsApi.listPersons)
+      .mockResolvedValueOnce([ANNA])
+      .mockReturnValue(new Promise(() => {}))
+    vi.mocked(personsApi.setConsiderInAlbum).mockResolvedValue({ ...ANNA, consider_in_album: true })
+
+    renderPage()
+    const toggle = await screen.findByRole('switch', { name: 'Im Album berücksichtigen' })
+    await user.click(toggle)
+
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+  })
+
   it('behält bei einem Fehler den bisherigen Zustand und nennt ihn im Alert', async () => {
     const user = userEvent.setup()
     vi.mocked(personsApi.listPersons).mockResolvedValue([ANNA, BEN])

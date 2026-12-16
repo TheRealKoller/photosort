@@ -634,6 +634,27 @@ describe('UnnamedFacesGroup - Ablehnungen', () => {
     expect(cards()).toHaveLength(4)
   })
 
+  it('zeigt den Fehler einer Karte auch, wenn inzwischen die Personenwahl einer anderen offen ist', async () => {
+    const user = userEvent.setup()
+    await loaded()
+    let reject: (reason: unknown) => void = () => {}
+    vi.mocked(personsApi.addReference).mockReturnValue(
+      new Promise((_resolve, fail) => {
+        reject = fail
+      }),
+    )
+
+    await choose(user, 0, 'Anna')
+    await user.click(trigger(1))
+    expect(within(cards()[0]).queryByRole('group', { name: 'Person wählen' })).toBeNull()
+    await act(async () => reject(new ApiError(409, PERSON_REFUSALS_TEXT('faceAlreadyOnPhoto'))))
+
+    expect(await within(cards()[0]).findByRole('alert')).toHaveTextContent(
+      PERSON_REFUSALS_TEXT('faceAlreadyOnPhoto'),
+    )
+    expect(within(cards()[1]).getByRole('group', { name: 'Person wählen' })).toBeInTheDocument()
+  })
+
   it('nennt sonstige Fehler allgemein', async () => {
     const user = userEvent.setup()
     await loaded()

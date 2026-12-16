@@ -106,6 +106,10 @@ describe('PhotoDetailPage', () => {
       expect(
         await screen.findByText('Diesem Foto ist noch keine Person zugeordnet.'),
       ).toBeInTheDocument()
+      // Die Zeile samt ihrer Schaltfläche ist weg; der Fokus fällt nicht auf body.
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Person ergänzen' })).toHaveFocus(),
+      )
       expect(screen.getByText('1/2')).toBeInTheDocument()
       expect(photosApi.listPhotos).toHaveBeenCalledTimes(requests)
       await user.click(screen.getByRole('button', { name: /weiter|nächst/i }))

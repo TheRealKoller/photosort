@@ -21,6 +21,9 @@ interface PersonFacePickerProps {
   projectId: number
   photo: PhotoOut
   persons: PersonOut[]
+  /** Aufgeklappt? Gesteuert vom Abschnitt: Es ist höchstens ein Auswahl-Element offen. */
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
 }
 
 type Choice = FaceChoice
@@ -33,13 +36,27 @@ type Choice = FaceChoice
  * nur als Blob-URL und werden beim Zuklappen freigegeben; beim Fotowechsel bindet der Aufrufer den
  * Abschnitt neu ein, was dieselbe Freigabe auslöst.
  */
-export function PersonFacePicker({ projectId, photo, persons }: PersonFacePickerProps) {
+export function PersonFacePicker({
+  projectId,
+  photo,
+  persons,
+  expanded,
+  onExpandedChange,
+}: PersonFacePickerProps) {
   const panelId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const [expanded, setExpanded] = useState(false)
   const [selected, setSelected] = useState<number | null>(null)
   const [refusal, setRefusal] = useState<PersonChoiceRefusal | null>(null)
   const [status, setStatus] = useState('')
+
+  // Zugeklappt von außen (ein anderes Auswahl-Element öffnet): Wahl und Meldung verwerfen, den
+  // Fokus aber nicht anfassen - er liegt schon dort, wo der Nutzer gedrückt hat.
+  useEffect(() => {
+    if (!expanded) {
+      setSelected(null)
+      setRefusal(null)
+    }
+  }, [expanded])
 
   const facesQuery = useQuery({
     queryKey: ['photo-faces', photo.id],
@@ -50,7 +67,7 @@ export function PersonFacePicker({ projectId, photo, persons }: PersonFacePicker
   const mutation = useFaceAssignment(projectId)
 
   function collapse(): void {
-    setExpanded(false)
+    onExpandedChange(false)
     setSelected(null)
     setRefusal(null)
     triggerRef.current?.focus()
@@ -90,7 +107,7 @@ export function PersonFacePicker({ projectId, photo, persons }: PersonFacePicker
           size="sm"
           aria-expanded={expanded}
           aria-controls={panelId}
-          onClick={() => (expanded ? collapse() : setExpanded(true))}
+          onClick={() => (expanded ? collapse() : onExpandedChange(true))}
         >
           Gesicht zeigen
         </Button>
