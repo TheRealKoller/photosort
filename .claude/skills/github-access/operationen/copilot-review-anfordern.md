@@ -12,9 +12,22 @@ gh pr edit <MMM> --repo TheRealKoller/photosort --add-reviewer "@copilot"
 Der Reviewer-Name ist ein Literal aus diesem Katalogtext, nie aus einer Antwort übernommen.
 
 **Ein erschöpftes Copilot-Guthaben meldet sich nicht als Fehler.** Beide Wege nehmen die
-Anforderung mit Erfolg an (HTTP `200` bzw. Exit `0`); ein Eintrag erscheint danach aber nicht in
-`reviewRequests`, und ein Review kommt nie. **Was gilt:** Nach dem Anfordern wird der Stand über
-`pr-reviewstand-lesen` geprüft — fehlt der Copilot-Eintrag dort, gilt das Review als **nicht
-angefordert**, nicht als „läuft noch", und bleibt ein Befund an Daniel. **Bei Verletzung:** Der
-Ablauf wartet sein Zeitfenster auf ein Review ab, das nie kommt, und meldet am Ende einen offenen
-Punkt, der nicht im Ablauf liegt.
+Anforderung auch dann mit Erfolg an (HTTP `200` bzw. Exit `0`). Erkennbar ist es allein daran, dass
+danach kein Anforderungsereignis für Copilot entsteht — gelesen über `pr-reviewstand-lesen`.
+Gemessen am 2026-12-17: An #695 steht das Ereignis; an #619, #626 und #629 aus dem Zeitraum
+erschöpften Guthabens stehen weder Ereignis noch Review. Für keinen dieser drei Pull Requests ist
+belegt, dass dort angefordert wurde. **Widerlegt** wäre die Aussage durch einen Pull Request mit
+Ereignis, aber ohne Review bei erschöpftem Guthaben; dann ist dieser Absatz zu korrigieren
+(ADR 0162, Konsequenzen).
+
+**Angenommen heißt erledigt.** Hat ein Weg die Anforderung angenommen, folgt kein weiterer
+Anforderungsversuch, auf keinem Weg — auch dann nicht, wenn das Anforderungsereignis noch nicht
+erkennbar ist oder ausbleibt. Ein ausbleibendes Ereignis ist ein Befund, kein Fehlschlag dieser
+Operation. **Bei Verletzung:** Eine zweite Anforderung kann ein zweites öffentliches Review
+auslösen und Guthaben ein zweites Mal verbrauchen.
+
+**Mehrdeutiger Fehlschlag** (abgerissene Verbindung, Zeitüberschreitung — die Anforderung kann
+angekommen sein): Diese Operation steht in der Ausnahme von Wegleiter-Regel 4. Das Artefakt, dessen
+Existenz vor einem Wegwechsel lesend verifiziert wird, ist das Anforderungsereignis; gelesen wird
+über die Ankunftsphase aus `ship-feature` Schritt 7, dort steht auch, wann der nächste Weg
+versucht wird.

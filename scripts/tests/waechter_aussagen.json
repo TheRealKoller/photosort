@@ -166,6 +166,26 @@
       "klasse": "B"
     },
     {
+      "modul": "scripts/tests/test_ci_warten_verankert.py",
+      "invariante": "reviewstand-verengt",
+      "klasse": "B"
+    },
+    {
+      "modul": "scripts/tests/test_ci_warten_verankert.py",
+      "invariante": "copilot-ergebnis-geschlossen",
+      "klasse": "B"
+    },
+    {
+      "modul": "scripts/tests/test_ci_warten_verankert.py",
+      "invariante": "ausgangsstand-vor-anforderung",
+      "klasse": "B"
+    },
+    {
+      "modul": "scripts/tests/test_ci_warten_verankert.py",
+      "invariante": "copilot-warten-endlich",
+      "klasse": "B"
+    },
+    {
       "modul": "scripts/tests/test_frontend_typen.py",
       "invariante": "keine-interface-deklaration",
       "klasse": "B"
