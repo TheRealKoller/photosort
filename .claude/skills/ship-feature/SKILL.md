@@ -142,14 +142,46 @@ Nach Bestätigung geht es weiter zu Schritt 6 (PR-Erstellung) bzw., falls die Fi
 
 ## Schritt 7: Copilot-Review anfordern und auswerten
 
-Jeder PR mit mindestens einer Code-Datei im Diff (mind. eine Datei unter `backend/src`, `backend/tests`, `frontend/src`, `frontend/tests` oder Äquivalent) bekommt zusätzlich zur Review-Runde aus Schritt 3 ein automatisiertes Copilot-Review — feste Projektkonvention (`CLAUDE.md`), kein optionaler Schritt. **Ausnahme:** Ändert der PR ausschließlich Doku-/Spec-Dateien (`specs/`, `docs/`, `*.md`, reine Config-Kommentare) ohne jede Code-Datei, entfällt dieser gesamte Schritt (kein Anfordern, kein Warten, kein Auswerten) — im Abschlussbericht an den Nutzer kurz vermerken, dass Schritt 7 aus diesem Grund übersprungen wurde. Diese Nicht-Code-Definition ist **wortgleich identisch** mit dem Skip-Trigger von `review-tests` (siehe `.claude/skills/review-tests/SKILL.md`, Abschnitt "Wann dieser Skill übersprungen wird") — beide Stellen bei künftigen Änderungen synchron halten.
+Jeder PR mit mindestens einer Code-Datei im Diff (mind. eine Datei unter `backend/src`, `backend/tests`, `frontend/src`, `frontend/tests` oder Äquivalent) bekommt zusätzlich zur Review-Runde aus Schritt 3 ein automatisiertes Copilot-Review — feste Projektkonvention (`CLAUDE.md`), kein optionaler Schritt. **Ausnahme:** Ändert der PR ausschließlich Doku-/Spec-Dateien (`specs/`, `docs/`, `*.md`, reine Config-Kommentare) ohne jede Code-Datei, entfällt dieser gesamte Schritt (kein Anfordern, kein Warten, kein Auswerten) — der Berichtsblock am Ende dieses Schritts trägt dann das Ergebnis `übersprungen`. Diese Nicht-Code-Definition ist **wortgleich identisch** mit dem Skip-Trigger von `review-tests` (siehe `.claude/skills/review-tests/SKILL.md`, Abschnitt "Wann dieser Skill übersprungen wird") — beide Stellen bei künftigen Änderungen synchron halten.
 
-1. **Anfordern:** `copilot-review-anfordern` direkt nach dem Push der Statuszeile (Schritt 6.6) (nur falls die obige Bedingung zutrifft).
-2. **Warten:** Copilot braucht üblicherweise ein bis wenige Minuten. Poll in angemessenen Abständen (z.B. alle 20-30s, mit vernünftigem Timeout statt endlos) `pr-reviewstand-lesen` — fertig ist es, sobald der Copilot-Eintrag aus `reviewRequests` verschwunden bzw. in `reviews` aufgetaucht ist (maßgeblicher Anmeldename und Auswertungsgrenze stehen im Katalogeintrag). Nicht selbst raten/simulieren, was das Review ergibt.
-3. **Kommentare holen:** `pr-reviewkommentare-lesen` liefert die Inline-Findings am eigenen PR.
-4. **Bewerten wie jeden anderen Review-Fund:** Jeden Kommentar am tatsächlichen Code prüfen (lesen, nicht nur den Kommentartext glauben) — echtes Problem oder Fehlalarm/bereits abgedeckt? Bei echten Findings: per `SendMessage` an denselben, weiterhin offenen `developer`-Subagenten zur Behebung geben (Test zuerst, falls eine Testlücke der Grund war, dann Fix, dann Commit — gleicher Maßstab wie Schritt 4/5), warten auf den Folgebericht. Bei Fehlalarmen: kurz im Abschlussbericht an den Nutzer begründen, warum kein Fix nötig war, statt kommentarlos zu ignorieren.
-5. **Nach Fixes:** erneuter Push (kein neuer PR nötig, derselbe Branch).
-6. **Antworten:** Auf jeden Copilot-Kommentar mit `pr-reviewkommentar-beantworten` kurz antworten — was gefixt wurde (mit Commit-Referenz) oder warum bewusst nicht.
+Gelesen wird in festen Abständen, gezählt ab der Annahme der Anforderung. Die Zahlen stehen ausschließlich in dieser Tabelle:
+
+| Phase | Zeitraum ab Annahme der Anforderung | Leseabstand |
+|---|---|---|
+| Ankunft | 60 Sekunden (erste Lesung nach 10 s, letzte bei 60 s) | 10 Sekunden |
+| Review | 15 Minuten (letzte Lesung bei 15 min) | 30 Sekunden |
+
+**Gültig** ist eine Lesung, wenn ihre Ausgabe nicht `nicht festgestellt` lautet und `vollstaendig: true` trägt (Form der Ausgabe im Katalogeintrag). Ein positiver Zustand gilt ab der ersten gültigen Lesung, die ihn zeigt. Ein negatives Ergebnis am Ende einer Phase entsteht **nur**, wenn die letzte Lesung dieser Phase gültig war — sonst lautet es `Stand nicht feststellbar`. Gescheiterte Zwischenlesungen werden übergangen. Die PR-Nummer ist die aus Schritt 6, vor jeder Einsetzung gegen `^[0-9]+$` geprüft; die gelesenen Zahlen (A0, R0 und jede spätere) werden ausschließlich verglichen und gehen nie in einen Aufruf.
+
+1. **Ausgangsstand:** einmal `pr-reviewstand-lesen`, direkt nach dem Push der Statuszeile (Schritt 6.6) und vor dem Anfordern. Aus einer gültigen Lesung merkst du dir `anfragen` als A0 und `reviews` als R0. Ist die Lesung ungültig, wird trotzdem angefordert (Punkt 2); das Ergebnis lautet dann `Stand nicht feststellbar` (Grund: Ausgangsstand nicht lesbar), es folgt keine Ankunftsphase, weiter mit Schritt 8.
+2. **Anfordern:** `copilot-review-anfordern`. Hat ein Weg die Anforderung angenommen, ist sie erledigt: kein weiterer Anforderungsversuch, auf keinem Weg — auch dann nicht, wenn ihre Ankunft noch nicht erkennbar ist. Scheitert sie auf allen Wegen, lautet das Ergebnis `nicht angekommen` (Grund: Anforderung auf allen Wegen gescheitert); die Meldung des zuletzt versuchten Wegs steht wörtlich im Chat, außerhalb der Grund-Zeile. Weiter mit Schritt 8.
+
+   **Mehrdeutiger Fehlschlag** (Skill `github-access`, Wegleiter-Regel 4): Vor einem Wegwechsel läuft die ganze Ankunftsphase aus Punkt 3. Ist die Anforderung darin angekommen, gilt sie als angenommen, und es geht weiter wie in Punkt 3. Ist die letzte Lesung gültig und nichts angekommen, wird der nächste Weg versucht. Ohne gültigen Ausgangsstand oder bei nicht feststellbarem Stand gibt es keinen Wegwechsel: Ergebnis `Stand nicht feststellbar`, weiter mit Schritt 8.
+3. **Ankunft** laut Tabelle. Zeigt eine gültige Lesung `reviews` über R0, liegt das Review vor — weiter mit Punkt 5. Zeigt sie `anfragen` über A0, ist die Anforderung angekommen — weiter mit Punkt 4. Ist bis zum Phasenende keins von beidem eingetreten und war die letzte Lesung gültig, lautet das Ergebnis `nicht angekommen` (Grund: Anforderung angenommen, aber kein Anforderungsereignis; so zeigt sich ein erschöpftes Copilot-Guthaben); sonst `Stand nicht feststellbar`. In beiden Fällen weiter mit Schritt 8, ohne zweiten Anforderungsversuch.
+4. **Review abwarten** laut Tabelle. Zeigt eine gültige Lesung `reviews` über R0, liegt das Review vor — weiter mit Punkt 5. Ist bis zum Ende der Wartezeit keins erschienen und war die letzte Lesung gültig, lautet das Ergebnis `angekommen, kein Review bis Wartezeitende`; sonst `Stand nicht feststellbar`. In beiden Fällen weiter mit Schritt 8; der Pull Request bleibt offen. Ein später eintreffendes Review wird hier nicht mehr ausgewertet.
+5. **Kommentare holen:** `pr-reviewkommentare-lesen` liefert die Inline-Findings am eigenen PR.
+6. **Bewerten wie jeden anderen Review-Fund:** Jeden Kommentar am tatsächlichen Code prüfen (lesen, nicht nur den Kommentartext glauben) — echtes Problem oder Fehlalarm/bereits abgedeckt? Bei echten Findings: per `SendMessage` an denselben, weiterhin offenen `developer`-Subagenten zur Behebung geben (Test zuerst, falls eine Testlücke der Grund war, dann Fix, dann Commit — gleicher Maßstab wie Schritt 4/5), warten auf den Folgebericht. Bei Fehlalarmen: kurz im Abschlussbericht an den Nutzer begründen, warum kein Fix nötig war, statt kommentarlos zu ignorieren.
+7. **Nach Fixes:** erneuter Push (kein neuer PR nötig, derselbe Branch).
+8. **Antworten:** Auf jeden Copilot-Kommentar mit `pr-reviewkommentar-beantworten` kurz antworten — was gefixt wurde (mit Commit-Referenz) oder warum bewusst nicht.
+
+**Der Berichtsblock, einmal definiert, hier.** Er steht in jedem Lauf im Abschlussbericht an den Nutzer — auch wenn dieser Schritt übersprungen wurde — und **nur** im Chat: nie im PR-Body, nie in einem Kommentar. Ergebnis und Grund stammen ausschließlich aus den festen Werten dieses Schritts; bei `Stand nicht feststellbar` wird keine Fehlermeldung berichtet. Ein Befund löst nichts aus: kein Anhalten, kein zweiter Anforderungsversuch, der Ablauf geht mit Schritt 8 weiter.
+
+```markdown
+## Copilot-Review
+
+**Ergebnis:** <liegt vor | nicht angekommen | angekommen, kein Review bis Wartezeitende | Stand nicht feststellbar | übersprungen>
+**Grund:** <feste Zeile je Fall, siehe Schritt 7>
+```
+
+Die festen Grund-Zeilen:
+
+| Ergebnis | Grund |
+|---|---|
+| `liegt vor` | Copilot-Review liegt vor. |
+| `nicht angekommen` | Anforderung auf allen Wegen gescheitert. — oder — Anforderung angenommen, aber kein Anforderungsereignis; so zeigt sich ein erschöpftes Copilot-Guthaben. |
+| `angekommen, kein Review bis Wartezeitende` | Anforderung angekommen, bis zum Ende der Wartezeit kein Review. |
+| `Stand nicht feststellbar` | Ausgangsstand nicht lesbar. — oder — Letzte Lesung der Ankunftsphase ungültig. — oder — Letzte Lesung der Reviewphase ungültig. |
+| `übersprungen` | Keine Code-Datei im Diff. |
 
 ## Schritt 8: Abgleich mit `main` und letzter Push (vor dem Merge)
 
@@ -177,7 +209,7 @@ Gepusht wird nur, solange der Branch auf dem Remote existiert. Maßgeblich ist a
 
 ## Schritt 9: Auf das CI-Ergebnis warten — der eine Wartepunkt dieses Ablaufs
 
-Gewartet wird **genau einmal je Lauf**, und zwar hier: nach dem letzten Push des Laufs (Schritt 8.2 oder, wenn Schritt 8 nichts pusht, Schritt 6.6 bzw. 7.5) und vor dem Abschlussbericht. Auf einen früheren Push zu warten kostete Wartezeit für ein Ergebnis, das der nächste Push ohnehin überschreibt; der Stand, auf den es ankommt, ist der, den Daniel merged. `CLAUDE.md` verlangt eine grüne CI vor dem Merge — dieser Schritt ist die Stelle, an der der Ablauf das selbst feststellt, statt es Daniel nachverfolgen zu lassen.
+Gewartet wird **genau einmal je Lauf**, und zwar hier: nach dem letzten Push des Laufs (Schritt 8.2 oder, wenn Schritt 8 nichts pusht, Schritt 6.6 bzw. 7.7) und vor dem Abschlussbericht. Auf einen früheren Push zu warten kostete Wartezeit für ein Ergebnis, das der nächste Push ohnehin überschreibt; der Stand, auf den es ankommt, ist der, den Daniel merged. `CLAUDE.md` verlangt eine grüne CI vor dem Merge — dieser Schritt ist die Stelle, an der der Ablauf das selbst feststellt, statt es Daniel nachverfolgen zu lassen.
 
 1. **Warten:** `pr-pruefstand-abwarten` mit der Pull-Request-Nummer aus Schritt 6. Die Operation liefert einen der vier Ergebniswerte; ihre Zuordnung, die Betriebszahlen und die Ausgangslagen stehen vollständig im Katalogeintrag und werden hier nicht wiederholt.
 2. **`gruen`:** nichts weiter zu tun, weiter zum Abschlussbericht.
@@ -206,7 +238,9 @@ Schlug `SendMessage` nach einem Abgleich mit Exit `20` fehl, steht das Repositor
 
 ## Abschlussbericht an den Nutzer
 
-Nach Abschluss (PR eröffnet, Statuszeile im PR gesetzt, Copilot-Review ausgewertet oder aus genanntem Grund übersprungen, CI-Ergebnis festgestellt) fasse für den Nutzer zusammen: PR-Link, Statuszeile aus Schritt 6.6 (bzw. Fehlermeldung), das vom `review`-Skill gelieferte Protokoll (alle fünf Perspektiven, gelaufen ja/nein mit Begründung, Findings-Kurzfassung inkl. behobener/bewusst nicht behobener), Copilot-Ergebnis (falls gelaufen), sowie jede Stelle, an der du selbst eine technische Detailentscheidung getroffen hast (z.B. bei einem nicht-exakten Anker-Match oder einem SendMessage-Recovery-Fall).
+Nach Abschluss (PR eröffnet, Statuszeile im PR gesetzt, Copilot-Review ausgewertet oder aus genanntem Grund übersprungen, CI-Ergebnis festgestellt) fasse für den Nutzer zusammen: PR-Link, Statuszeile aus Schritt 6.6 (bzw. Fehlermeldung), das vom `review`-Skill gelieferte Protokoll (alle fünf Perspektiven, gelaufen ja/nein mit Begründung, Findings-Kurzfassung inkl. behobener/bewusst nicht behobener), sowie jede Stelle, an der du selbst eine technische Detailentscheidung getroffen hast (z.B. bei einem nicht-exakten Anker-Match oder einem SendMessage-Recovery-Fall).
+
+Der Bericht führt in jedem Lauf den Block `## Copilot-Review` aus Schritt 7 — Form und feste Werte dort; hier keine Kopie. Wurde Schritt 7 übersprungen, trägt er `übersprungen`.
 
 Der Bericht führt zusätzlich den Block `## CI-Ergebnis` aus Schritt 9 — Form und Feldnamen im Skill `github-access`, Abschnitt „Das CI-Ergebnis im Bericht"; hier keine Kopie. Er steht auch dann da, wenn der Ablauf in Schritt 9 angehalten hat: Dann trägt er den Endstand, der zum Halt geführt hat.
 

@@ -91,10 +91,14 @@ LESENDE_OPERATIONEN = frozenset(
 # Befundlesungen tragen ihre Verengung selbst: Jedes Feld ihrer Grenze ist eines, das in den Bericht
 # geht — fiele eines weg, fehlte die Fundstelle oder die Herkunft. Verglichen wird deshalb als
 # Menge, nicht als Folge: Die Reihenfolge ist Form, die Menge ist die Aussage.
+# `pr-reviewstand-lesen` (ADR 0162): genau die Felder, die die Query anfordert — Typ und
+# Anmeldename für „ist Copilot", `hasNextPage` für „vollständig"; kein Freitext, kein Zustand, kein
+# Zeitstempel, kein `totalCount`.
 ERWARTETE_AUSWERTUNGSGRENZE: dict[str, tuple[str, ...]] = {
     "issue-liste-lesen": ("number", "labels", "state", "author"),
     "pr-pruefstand-abwarten": (),
     "pr-pruefstand-lesen": ("bucket", "name", "state", "workflow"),
+    "pr-reviewstand-lesen": ("__typename", "login", "hasNextPage"),
     "pr-reviewbefunde-lesen": (
         "isResolved",
         "isOutdated",
@@ -244,7 +248,7 @@ INVARIANTEN = (
     Invariante(
         "lesende-grenze",
         "Jede lesende Operation nennt ihre ausgewerteten Felder; die exakte Feldmenge gilt für die "
-        "vier Sicherheitszusagen, für `pr-pruefstand-abwarten` ist sie leer. Verglichen wird die "
+        "fünf Sicherheitszusagen, für `pr-pruefstand-abwarten` ist sie leer. Verglichen wird die "
         "Menge, nicht ihre Reihenfolge.",
     ),
     Invariante(

@@ -31,6 +31,7 @@ PR_PRUEFSTAND_ABWARTEN = f"{OPERATIONEN}/pr-pruefstand-abwarten.md"
 PR_PRUEFSTAND_LESEN = f"{OPERATIONEN}/pr-pruefstand-lesen.md"
 PR_REVIEWBEFUNDE = f"{OPERATIONEN}/pr-reviewbefunde-lesen.md"
 PR_SCANBEFUNDE = f"{OPERATIONEN}/pr-scanbefunde-lesen.md"
+PR_REVIEWSTAND = f"{OPERATIONEN}/pr-reviewstand-lesen.md"
 BOARD_AUFNAHME = f"{OPERATIONEN}/board-aufnahme.md"
 BOARD_STATUS_SETZEN = f"{OPERATIONEN}/board-status-setzen.md"
 KATALOG_UEBERSICHT = ".claude/skills/github-access/SKILL.md"
@@ -57,6 +58,10 @@ DOCKERFILE = "backend/Dockerfile"
 DEVELOPER = ".claude/agents/developer.md"
 SHIP_FEATURE = ".claude/skills/ship-feature/SKILL.md"
 SHIP_ENTWURF = ".claude/skills/ship-entwurf/SKILL.md"
+COPILOT_ERGEBNISZEILE = (
+    "**Ergebnis:** <liegt vor | nicht angekommen | angekommen, kein Review bis Wartezeitende | "
+    "Stand nicht feststellbar | übersprungen>"
+)
 
 TYPES_TS = "frontend/src/api/types.ts"
 SCHEMA_DTS = "frontend/src/api/generated/schema.d.ts"
@@ -627,6 +632,89 @@ MUTATIONEN: tuple[Mutation, ...] = (
         invariante="lesende-grenze",
     ),
     Mutation(
+        name="reviewstand-liest-reviewrequests",
+        waechter="warten",
+        datei=PR_REVIEWSTAND,
+        alt="        reviews(first: 100) {",
+        neu="        reviewRequests(first: 10) { totalCount }\n        reviews(first: 100) {",
+        invariante="reviewstand-verengt",
+    ),
+    Mutation(
+        name="reviewstand-liest-reviewtext",
+        waechter="warten",
+        datei=PR_REVIEWSTAND,
+        alt="          nodes { author { __typename login } }",
+        neu="          nodes { author { __typename login } body }",
+        invariante="reviewstand-verengt",
+    ),
+    Mutation(
+        name="reviewstand-ohne-bot-typ",
+        waechter="warten",
+        datei=PR_REVIEWSTAND,
+        alt='.__typename == "Bot" and ',
+        neu="",
+        invariante="reviewstand-verengt",
+    ),
+    Mutation(
+        name="reviewstand-vollstaendig-lose",
+        waechter="warten",
+        datei=PR_REVIEWSTAND,
+        alt="$pr.timelineItems.pageInfo.hasNextPage == false",
+        neu="$pr.timelineItems.pageInfo.hasNextPage != true",
+        invariante="reviewstand-verengt",
+    ),
+    Mutation(
+        name="reviewstand-schreibt-datei",
+        waechter="warten",
+        datei=PR_REVIEWSTAND,
+        alt="  printf '%s\\n' \"$out\"",
+        neu="  printf '%s\\n' \"$out\" > /tmp/reviewstand.json",
+        invariante="befund-kein-schreibweg",
+    ),
+    Mutation(
+        name="copilot-ergebnis-doppelt",
+        waechter="warten",
+        datei=SHIP_FEATURE,
+        alt=COPILOT_ERGEBNISZEILE,
+        neu=COPILOT_ERGEBNISZEILE.replace("übersprungen>", "übersprungen | liegt vor>"),
+        invariante="copilot-ergebnis-geschlossen",
+    ),
+    Mutation(
+        name="copilot-block-zweite-definition",
+        waechter="warten",
+        datei=SHIP_FEATURE,
+        alt="## Recovery: `SendMessage` schlägt fehl",
+        neu=(
+            "## Recovery: `SendMessage` schlägt fehl\n"
+            "\n"
+            "```markdown\n"
+            "## Copilot-Review\n"
+            "\n"
+            f"{COPILOT_ERGEBNISZEILE}\n"
+            "```"
+        ),
+        invariante="copilot-ergebnis-geschlossen",
+    ),
+    Mutation(
+        name="ausgangsstand-nach-anforderung",
+        waechter="warten",
+        datei=SHIP_FEATURE,
+        alt="1. **Ausgangsstand:** einmal `pr-reviewstand-lesen`",
+        neu=(
+            "1. **Anfordern:** `copilot-review-anfordern`, danach **Ausgangsstand:** einmal "
+            "`pr-reviewstand-lesen`"
+        ),
+        invariante="ausgangsstand-vor-anforderung",
+    ),
+    Mutation(
+        name="copilot-warten-unbegrenzt",
+        waechter="warten",
+        datei=SHIP_FEATURE,
+        alt="15 Minuten",
+        neu="bis das Review vorliegt",
+        invariante="copilot-warten-endlich",
+    ),
+    Mutation(
         name="interface-statt-alias",
         waechter="frontend-typen",
         datei=TYPES_TS,
@@ -892,6 +980,31 @@ UMFORMIERUNGEN: tuple[Umformulierung, ...] = (
                 KATALOG_UEBERSICHT,
                 "**Befundstand:** <keine offen | offen | nicht festgestellt>",
                 "**Befundstand:** <offen | keine offen | nicht festgestellt>",
+            ),
+        ),
+    ),
+    Umformulierung(
+        name="reviewstand-andere-feldreihenfolge",
+        waechter="warten",
+        aenderungen=(
+            (
+                PR_REVIEWSTAND,
+                "          pageInfo { hasNextPage }\n"
+                "          nodes { author { __typename login } }",
+                "          nodes { author { login __typename } }\n"
+                "          pageInfo { hasNextPage }",
+            ),
+        ),
+    ),
+    Umformulierung(
+        name="copilot-ergebnis-andere-reihenfolge",
+        waechter="warten",
+        aenderungen=(
+            (
+                SHIP_FEATURE,
+                COPILOT_ERGEBNISZEILE,
+                "**Ergebnis:** <übersprungen | liegt vor | Stand nicht feststellbar | "
+                "nicht angekommen | angekommen, kein Review bis Wartezeitende>",
             ),
         ),
     ),

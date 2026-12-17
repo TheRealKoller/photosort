@@ -100,11 +100,15 @@ Zugriffsmitteln; es gibt genau zwei:
    ist der Normalbetrieb der Leiter.
 
    **Die eine Ausnahme, eng gefasst:** Bei einem *mehrdeutigen* Fehlschlag von `issue-anlegen`,
-   `pr-erstellen` oder `issue-kommentieren` (abgerissene Verbindung, Zeitüberschreitung — der
-   Schreibzugriff kann angekommen sein) wird **vor** dem Wegwechsel lesend verifiziert, ob das
-   Artefakt existiert. Nur wenn es das nicht tut, wird der nächste Weg gegangen; andernfalls geht
-   die Meldung an Daniel. Grund: Der zweite Weg erzeugte sonst ein zweites öffentliches, nicht
-   zurücknehmbares Artefakt. Ein **eindeutiger** Fehlschlag (HTTP 403, „Werkzeug existiert hier
+   `pr-erstellen`, `issue-kommentieren` oder `copilot-review-anfordern` (abgerissene Verbindung,
+   Zeitüberschreitung — der Schreibzugriff kann angekommen sein) wird **vor** dem Wegwechsel
+   lesend verifiziert, ob das Artefakt existiert. Nur wenn es das nicht tut, wird der nächste Weg
+   gegangen; andernfalls geht die Meldung an Daniel. Grund: Der zweite Weg erzeugte sonst ein
+   zweites öffentliches, nicht zurücknehmbares Artefakt — bei `copilot-review-anfordern` ein
+   zweites öffentliches Review und einen zweiten Guthabenverbrauch. Dort ist das Artefakt das
+   Anforderungsereignis: Ist es angekommen, gilt die Anforderung als angenommen; ist seine Ankunft
+   nicht feststellbar, wird kein anderer Weg versucht (Ablauf in `ship-feature` Schritt 7). Ein
+   **eindeutiger** Fehlschlag (HTTP 403, „Werkzeug existiert hier
    nicht", Authentifizierungs- oder Validierungsfehler) ist nicht betroffen — dort ist nichts
    entstanden, der nächste Weg wird sofort versucht. Für die zielzustands-idempotenten
    Board-Operationen bleibt der zweite Versuch der Normalfall: einen Zustand zweimal zu setzen
@@ -170,7 +174,7 @@ nicht von „galt einmal" unterscheiden und bleibt grün, wenn ein Weg belegt wi
 | `pr-pruefstand-abwarten` | blockierend auf das CI-Ergebnis warten | [`operationen/pr-pruefstand-abwarten.md`](operationen/pr-pruefstand-abwarten.md) |
 | `pr-pruefstand-lesen` | den Stand der Checks einmal lesen | [`operationen/pr-pruefstand-lesen.md`](operationen/pr-pruefstand-lesen.md) |
 | `copilot-review-anfordern` | Copilot als Reviewer eintragen | [`operationen/copilot-review-anfordern.md`](operationen/copilot-review-anfordern.md) |
-| `pr-reviewstand-lesen` | das angeforderte Review prüfen | [`operationen/pr-reviewstand-lesen.md`](operationen/pr-reviewstand-lesen.md) |
+| `pr-reviewstand-lesen` | Ankunft der Copilot-Anforderung und Vorliegen des Reviews lesen | [`operationen/pr-reviewstand-lesen.md`](operationen/pr-reviewstand-lesen.md) |
 | `pr-reviewkommentare-lesen` | die Inline-Findings am eigenen PR holen | [`operationen/pr-reviewkommentare-lesen.md`](operationen/pr-reviewkommentare-lesen.md) |
 | `pr-reviewkommentar-beantworten` | in einem bestehenden Inline-Thread antworten | [`operationen/pr-reviewkommentar-beantworten.md`](operationen/pr-reviewkommentar-beantworten.md) |
 | `pr-reviewbefunde-lesen` | offene Review-Threads und Änderungsanforderungen lesen | [`operationen/pr-reviewbefunde-lesen.md`](operationen/pr-reviewbefunde-lesen.md) |
@@ -273,13 +277,13 @@ davon, wie er dorthin kam.
 Kleine, stabile Angriffsfläche: keine handgeschriebene Query, kein selbst gebauter
 Request-Körper.
 
-- Auf dem `gh`-Weg: ein Unterbefehl, wo es einen gibt. **Zwei benannte Ausnahmen**, beide ein
+- Auf dem `gh`-Weg: ein Unterbefehl, wo es einen gibt. **Drei benannte Ausnahmen**, alle ein
   handgeschriebener GraphQL-Lesezugriff, weil kein Unterbefehl die Auskunft trägt: der bei
-  `board-status-und-prioritaet-lesen` (Begründung dort) und der bei `pr-reviewbefunde-lesen`
-  (Begründung dort). Beide Queries stehen als **Literal in einfachen Anführungszeichen**, die
-  Nummer geht ausschließlich als typisierte Variable hinein — in doppelten Anführungszeichen
-  expandierte die Shell `$number` zu leer, und die Query wäre dann nicht fehlerhaft, sondern hätte
-  klaglos eine andere Bedeutung.
+  `board-status-und-prioritaet-lesen` (Begründung dort), der bei `pr-reviewbefunde-lesen`
+  (Begründung dort) und der bei `pr-reviewstand-lesen` (Begründung dort). Alle drei Queries stehen
+  als **Literal in einfachen Anführungszeichen**, die Nummer geht ausschließlich als typisierte
+  Variable hinein — in doppelten Anführungszeichen expandierte die Shell `$number` zu leer, und die
+  Query wäre dann nicht fehlerhaft, sondern hätte klaglos eine andere Bedeutung.
 - Ein `gh api` mit **REST-Pfad** ist dagegen keine Ausnahme: Er ist das benannte, typisierte
   Mittel, wo kein Unterbefehl existiert, und trägt keinen selbst gebauten Request-Körper. So liest
   `pr-scanbefunde-lesen` die Code-Scanning-Alerts; `--input`, `-X` und ein zusammengesetzter Body

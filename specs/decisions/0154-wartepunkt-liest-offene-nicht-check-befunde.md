@@ -10,6 +10,11 @@ Abschnitte 3 bis 6 (der Wartepunkt, seine Zahlen und die Nachbesserungsklasse bl
 ADR [`0061`](./0061-ein-ort-fuer-jeden-github-zugriff-wege-in-fester-reihenfolge.md), Abschnitte 2
 und 4.5 — dort wird die Aussage „die eine Ausnahme" auf zwei benannte Ausnahmen erweitert
 (Abschnitt 4 dieser ADR).
+**Teilweise abgelöst:** Abschnitt 4, die Zahl der benannten GraphQL-Ausnahmen (zwei werden drei),
+und Abschnitt 3, die Reichweite der engen Ausnahme von Wegleiter-Regel 5 (drei statt zwei
+Operationen) — seit [ADR 0162](./0162-copilot-review-ankunft-am-anforderungsereignis-erkennen.md):
+`pr-reviewstand-lesen` steht in derselben Fangform und berichtet die Fehlermeldung ebenfalls nicht.
+Fangform und „nicht festgestellt" am Exit-Code bleiben unverändert in Kraft.
 
 **Umfang:** rund 250 statt 100 Zeilen. Die Entscheidung trägt neben der Quellenwahl vier eigene
 Zusicherungen mit je eigener Fehlerfolge — die Verengung des Freitexts, die Fangform samt ihrer

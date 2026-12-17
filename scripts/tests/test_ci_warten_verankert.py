@@ -25,6 +25,23 @@ Dazu die Wirkungspruefung: Der `--jq`-Ausdruck ist ein ausfuehrbares Literal und
 gegen Fixtures ausgefuehrt, nicht auf die Zeichen `200`, `Cc` und `Cf` durchsucht. Fehlt `jq`,
 wird der Pruefer rot statt uebersprungen.
 
+Seit Spec 0366 (ADR 0162) traegt der Waechter vier weitere Aussagen ueber die Copilot-Lesung in
+`ship-feature` Schritt 7. Sie laeuft nicht am Wartepunkt, sondern davor, und zaehlt bewusst nach
+der Herkunft - deshalb steht sie nicht unter den Befundlesungen, sondern als eigene Operation.
+
+- `reviewstand-verengt`: `pr-reviewstand-lesen` in der Fangform, genau ein `gh api graphql` mit
+  der Query als Literal und der Nummer nur als `-F number=<MMM>`; die Blattfelder der Query sind
+  gleich der Auswertungsgrenze (strenger Leser: Alias, Direktive und benanntes Fragment sind
+  Befunde); im `--jq` das Copilot-Literal genau einmal, `"Bot"` ueber dieselbe `def` an beiden
+  Zaehlstellen und `hasNextPage == false` streng an beiden Verbindungen.
+- `copilot-ergebnis-geschlossen`: der Block `## Copilot-Review` ist genau einmal umzaeunt
+  definiert, und sein Ergebnis traegt genau die fuenf Werte.
+- `ausgangsstand-vor-anforderung`: in Schritt 7 steht die erste Lesung vor der ersten Anforderung.
+- `copilot-warten-endlich`: die Phasentabelle steht genau einmal, Ankunft und Review tragen je
+  eine endliche Dauer.
+
+Dazu die Wirkungspruefung des `--jq`-Literals gegen Fixtures in der Form der gemessenen Antworten.
+
 Jeder Befund nennt die Stelle, an der er entsteht, in Dateikoordinaten - nicht die Zeile im
 ausgeschnittenen Befehlsblock. Sonst zeigte ein Befund neben die Aenderung, und die Mutation, die
 ihn ausloest, liesse sich nicht belegen.
@@ -36,6 +53,7 @@ import json
 import re
 import subprocess
 
+import pytest
 from waechter import Befund, Bestand, Invariante, befund, codebloecke, zeile_an
 
 KATALOG = ".claude/skills/github-access"
@@ -53,6 +71,28 @@ ANKER = (
 # Die beiden Befundlesungen und die Pfade, die sie einmal je Lauf aufrufen.
 BEFUND_OPERATIONEN = ("pr-reviewbefunde-lesen", "pr-scanbefunde-lesen")
 BEFUND_PFADE = {ident: f"{KATALOG}/operationen/{ident}.md" for ident in BEFUND_OPERATIONEN}
+
+# Die Copilot-Lesung aus `ship-feature` Schritt 7 - bewusst nicht in `BEFUND_PFADE`: Sie filtert
+# nach der Herkunft, und ihr Ort ist Schritt 7, nicht der Wartepunkt.
+REVIEWSTAND = "pr-reviewstand-lesen"
+REVIEWSTAND_PFAD = f"{KATALOG}/operationen/{REVIEWSTAND}.md"
+LESE_PFADE = {**BEFUND_PFADE, REVIEWSTAND: REVIEWSTAND_PFAD}
+COPILOT_LOGIN = "copilot-pull-request-reviewer"
+GRENZE = "**Auswertungsgrenze:**"
+VERBOTENE_FORMEN = ("--paginate", "-X", "--method", "--input", "mutation")
+SHIP_FEATURE = ".claude/skills/ship-feature/SKILL.md"
+SCHRITT_SIEBEN = "## Schritt 7"
+ANFORDERN = "copilot-review-anfordern"
+COPILOTBLOCK = "## Copilot-Review"
+COPILOT_ERGEBNISSE = (
+    "liegt vor",
+    "nicht angekommen",
+    "angekommen, kein Review bis Wartezeitende",
+    "Stand nicht feststellbar",
+    "übersprungen",
+)
+PHASENKOPF = "| Phase |"
+PHASEN = ("Ankunft", "Review")
 
 # Je Auslieferpfad: die Lesemarke (erste Zeile des Absatzes, der die beiden Aufrufe traegt), die
 # letzte Zeile des Blocks, der in die naechste Nachbesserungsrunde zurueckfuehrt, und die
@@ -106,13 +146,37 @@ INVARIANTEN = (
     ),
     Invariante(
         "befund-kein-schreibweg",
-        "Beide Befundlesungen sind rein lesend: kein Schreibverb, keine Methode, keine Body- oder "
-        "Dateiausgabe, kein `tee` und keine Umleitung.",
+        "Alle drei Lesungen - beide Befundlesungen und `pr-reviewstand-lesen` - sind rein "
+        "lesend: kein Schreibverb, keine Methode, keine Body- oder Dateiausgabe, kein `tee` und "
+        "keine Umleitung.",
     ),
     Invariante(
         "berichtblock-einmal",
         "Beide Berichtsbloecke sind je genau einmal definiert, und der Befundstand ist genau der "
         "geschlossene Dreiklang - kein Wert aus dem CI-Ergebnis.",
+    ),
+    Invariante(
+        "reviewstand-verengt",
+        "`pr-reviewstand-lesen` steht in der Fangform: genau ein `gh api graphql`, die Query als "
+        "Literal vom Typ `query` mit `$number: Int!` als einziger Variable, die Nummer nur als "
+        "`-F number=<MMM>`, keine verbotene Form; die Blattfelder der Query sind gleich der "
+        "Auswertungsgrenze, ohne Alias, Direktive oder benanntes Fragment; das `--jq` zaehlt ueber "
+        "Typ `Bot` und das Literal und prueft `hasNextPage == false` streng.",
+    ),
+    Invariante(
+        "copilot-ergebnis-geschlossen",
+        "Der Block `## Copilot-Review` ist genau einmal umzaeunt definiert, und sein Ergebnis "
+        "fuehrt genau die fuenf festen Werte.",
+    ),
+    Invariante(
+        "ausgangsstand-vor-anforderung",
+        "In `ship-feature` Schritt 7 steht die erste `pr-reviewstand-lesen` vor dem ersten "
+        "`copilot-review-anfordern` - der Ausgangsstand wird vor dem Ausloeser gelesen.",
+    ),
+    Invariante(
+        "copilot-warten-endlich",
+        "Die Phasentabelle steht genau einmal; Ankunft und Review tragen je eine endliche Dauer "
+        "und einen endlichen Leseabstand.",
     ),
 )
 INVARIANTEN_IDS = frozenset(invariante.id for invariante in INVARIANTEN)
@@ -124,6 +188,15 @@ _SELECT = re.compile(r"select\((?P<body>[^)]*)\)")
 _HERKUNFTSFELD = re.compile(r"\b(?:author|tool|login)\b")
 _ZAUN = "```"
 _JQ_ANFANG = "--jq '"
+_QUERY_ANFANG = "-f query='"
+_DAUER = re.compile(r"\b\d+ (?:Sekunden|Minuten)\b")
+# Ein GraphQL-Token: Leerraum, Komma und Kommentar sind bedeutungslos; alles, was hier nicht
+# passt, ist ein Zeichen, das der strenge Leser nicht kennt.
+_GQL_TOKEN = re.compile(
+    r'(?P<leer>[\s,]+|#[^\n]*)|(?P<tok>"(?:[^"\\]|\\.)*"|\.\.\.|[{}()\[\]:!$@=]'
+    r"|[A-Za-z_][A-Za-z0-9_]*|-?\d+)"
+)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _zeile(text: str, ausschnitt: str) -> int:
@@ -471,8 +544,10 @@ def _befundlesung(bestand: Bestand) -> list[Befund]:
     return befunde
 
 
-def _fangform_befunde(ident: str, pfad: str, basis: int, form: str) -> list[Befund]:
-    """Die Form, die beide Befundbefehle gemeinsam tragen - die Fangform."""
+def _fangform_befunde(
+    ident: str, pfad: str, basis: int, form: str, invariante: str
+) -> list[Befund]:
+    """Die Form, die jede gefangene Lesung traegt - die Fangform."""
     befunde: list[Befund] = []
     for teil, satz in (
         ("if out=$(", "stdout wird nicht gefangen, bevor es ausgegeben wird."),
@@ -481,14 +556,14 @@ def _fangform_befunde(ident: str, pfad: str, basis: int, form: str) -> list[Befu
         ("printf 'nicht festgestellt\\n'", "der Fehlerfall lautet nicht `nicht festgestellt`."),
     ):
         if teil not in form:
-            befunde.append(befund(pfad, basis, "befundbefehle-verengt", f"{ident}: {satz}"))
+            befunde.append(befund(pfad, basis, invariante, f"{ident}: {satz}"))
     for maske in ("|| true", "|| :"):
         if maske in form:
             befunde.append(
                 befund(
                     pfad,
                     _formzeile(form, basis, maske),
-                    "befundbefehle-verengt",
+                    invariante,
                     f"{ident}: der Exit-Code wird maskiert ({maske!r}) - `nicht festgestellt` "
                     "entstuende nie.",
                 )
@@ -573,7 +648,7 @@ def _befundbefehle(bestand: Bestand) -> list[Befund]:
             )
             continue
         basis = _zeile(text, form)
-        befunde.extend(_fangform_befunde(ident, pfad, basis, form))
+        befunde.extend(_fangform_befunde(ident, pfad, basis, form, "befundbefehle-verengt"))
         aufrufe = [zeile for zeile in form.split("\n") if "gh api" in zeile]
         if len(aufrufe) != 1:
             befunde.append(
@@ -656,7 +731,7 @@ def _befundbefehle(bestand: Bestand) -> list[Befund]:
 def _schreibwege(bestand: Bestand) -> list[Befund]:
     """Rein lesend: keine Methode, kein Body, keine Datei- oder Pipe-Ausgabe."""
     befunde: list[Befund] = []
-    for ident, pfad in BEFUND_PFADE.items():
+    for ident, pfad in LESE_PFADE.items():
         if pfad not in bestand:
             continue
         text = bestand[pfad]
@@ -784,6 +859,369 @@ def _berichtbloecke(bestand: Bestand) -> list[Befund]:
     return befunde
 
 
+def _im_anweisungsraum(datei: str) -> bool:
+    return any(datei == ort or datei.startswith(f"{ort}/") for ort in ANWEISUNGSRAUM)
+
+
+def _grenzfelder(text: str) -> tuple[int, tuple[str, ...]] | None:
+    """Zeile und Felder der Auswertungsgrenze - die Backtick-Token vor dem Gedankenstrich."""
+    zeilen = text.split("\n")
+    for index, zeile in enumerate(zeilen):
+        if not zeile.startswith(GRENZE):
+            continue
+        rest = zeile[len(GRENZE) :]
+        folge = index + 1
+        while "—" not in rest and folge < len(zeilen):
+            if not zeilen[folge].strip() or zeilen[folge].startswith("**"):
+                break
+            rest += " " + zeilen[folge]
+            folge += 1
+        return index + 1, tuple(re.findall(r"`([^`\n]+)`", rest.split("—", 1)[0]))
+    return None
+
+
+def _hinter_klammer(tokens: list[tuple[int, str]], index: int) -> int:
+    """Der Index hinter der Klammer, die bei `index` oeffnet - Argumente sind keine Felder."""
+    tiefe = 0
+    for folge in range(index, len(tokens)):
+        if tokens[folge][1] == "(":
+            tiefe += 1
+        elif tokens[folge][1] == ")":
+            tiefe -= 1
+            if tiefe == 0:
+                return folge + 1
+    return len(tokens)
+
+
+def _query_lesen(query: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Blattfelder und Formbefunde eines Query-Literals, je mit dem Offset im Literal.
+
+    Streng: Ein Alias, eine Direktive, ein benanntes Fragment und jedes unbekannte Zeichen sind
+    Befunde, keine Lesart - sonst stuende ein Feld unter anderem Namen ausserhalb der Grenze.
+    """
+    tokens: list[tuple[int, str]] = []
+    fehler: list[tuple[int, str]] = []
+    position = 0
+    while position < len(query):
+        treffer = _GQL_TOKEN.match(query, position)
+        if treffer is None:
+            fehler.append((position, f"unbekanntes Zeichen {query[position]!r}"))
+            position += 1
+            continue
+        if treffer.group("tok"):
+            tokens.append((position, treffer.group("tok")))
+        position = treffer.end()
+    blaetter: list[tuple[int, str]] = []
+    tiefe = 0
+    index = 0
+    while index < len(tokens):
+        ort, tok = tokens[index]
+        folge = tokens[index + 1][1] if index + 1 < len(tokens) else ""
+        if tok == "(":
+            index = _hinter_klammer(tokens, index)
+            continue
+        if tok == "{":
+            tiefe += 1
+        elif tok == "}":
+            tiefe -= 1
+        elif tok == "@":
+            fehler.append((ort, "Direktive"))
+        elif tok == "...":
+            if folge == "on":
+                index += 3
+                continue
+            if folge != "{":
+                fehler.append((ort, f"benanntes Fragment {folge!r}"))
+                index += 2
+                continue
+        elif _NAME.fullmatch(tok):
+            if tiefe == 0:
+                if tok == "fragment":
+                    fehler.append((ort, "Fragmentdefinition"))
+            elif folge == ":":
+                fehler.append((ort, f"Alias {tok!r}"))
+            else:
+                naechstes = _hinter_klammer(tokens, index + 1) if folge == "(" else index + 1
+                if naechstes >= len(tokens) or tokens[naechstes][1] != "{":
+                    blaetter.append((ort, tok))
+        index += 1
+    return blaetter, fehler
+
+
+def _query_befunde(text: str, form: str, basis: int, beginn: int, query: str) -> list[Befund]:
+    """Die Query: Typ `query`, eine Variable, das Ziel als Literal, Blattfelder gleich Grenze."""
+    inv = "reviewstand-verengt"
+    befunde: list[Befund] = []
+
+    def an(offset: int, satz: str) -> None:
+        zeile = basis + form.count("\n", 0, beginn + offset)
+        befunde.append(befund(REVIEWSTAND_PFAD, zeile, inv, f"{REVIEWSTAND}: {satz}"))
+
+    if not re.match(r"\s*query\s*\(\s*\$number\s*:\s*Int!\s*\)\s*\{", query):
+        an(0, "die Query ist nicht vom Typ `query` mit `$number: Int!` als einziger Variable.")
+    if set(re.findall(r"\$(\w+)", query)) != {"number"}:
+        an(0, "die Query traegt eine andere Variable als `$number`.")
+    for marke in (
+        'repository(owner: "TheRealKoller", name: "photosort")',
+        "itemTypes: [REVIEW_REQUESTED_EVENT]",
+    ):
+        if marke not in query:
+            an(0, f"{marke!r} fehlt in der Query.")
+    for marke in ("first: 100", "hasNextPage"):
+        if query.count(marke) != 2:
+            an(0, f"{marke!r} steht nicht genau zweimal - je Verbindung einmal.")
+    blaetter, fehler = _query_lesen(query)
+    for offset, satz in fehler:
+        an(offset, f"der strenge Leser lehnt die Query ab: {satz}.")
+    grenze = _grenzfelder(text)
+    if grenze is None:
+        befunde.append(
+            befund(
+                REVIEWSTAND_PFAD,
+                _zeile(text, f"## `{REVIEWSTAND}`"),
+                inv,
+                f"{REVIEWSTAND}: keine {GRENZE}-Zeile - die Blattfelder haetten kein Gegenstueck.",
+            )
+        )
+        return befunde
+    grenzzeile, felder = grenze
+    for offset, name in blaetter:
+        if name not in felder:
+            an(offset, f"das Blattfeld `{name}` liegt ausserhalb der Auswertungsgrenze {felder}.")
+    for feld in sorted(set(felder) - {name for _, name in blaetter}):
+        befunde.append(
+            befund(
+                REVIEWSTAND_PFAD,
+                grenzzeile,
+                inv,
+                f"{REVIEWSTAND}: die Grenze nennt `{feld}`, die Query fordert es nicht an.",
+            )
+        )
+    return befunde
+
+
+def _reviewstand_jq(form: str, basis: int, programm: str) -> list[Befund]:
+    """Copilot nur ueber Typ und Literal; vollstaendig nur bei `hasNextPage == false`."""
+    inv = "reviewstand-verengt"
+    befunde: list[Befund] = []
+    jq_beginn = form.find(_JQ_ANFANG) + len(_JQ_ANFANG)
+
+    def an(offset: int, satz: str) -> None:
+        zeile = basis + form.count("\n", 0, jq_beginn + offset)
+        befunde.append(befund(REVIEWSTAND_PFAD, zeile, inv, f"{REVIEWSTAND}: {satz}"))
+
+    if programm.count(COPILOT_LOGIN) != 1:
+        an(max(programm.find(COPILOT_LOGIN), 0), "das Copilot-Literal steht nicht genau einmal.")
+    definition = next(
+        (
+            treffer
+            for treffer in re.finditer(r"def\s+(?P<name>\w+)\s*:(?P<rumpf>[^;]*);", programm)
+            if COPILOT_LOGIN in treffer.group("rumpf")
+        ),
+        None,
+    )
+    if definition is None:
+        an(0, "das Literal steht in keiner `def` - die Zaehlstellen pruefen nicht dasselbe.")
+    else:
+        if not re.search(r'\.__typename\s*==\s*"Bot"', definition.group("rumpf")):
+            an(definition.start(), 'die `def` prueft den Typ `"Bot"` nicht.')
+        anzahl = programm.count(f"select({definition.group('name')})")
+        if anzahl != 2:
+            an(definition.start(), f"die `def` zaehlt an {anzahl} statt an beiden Stellen.")
+    streng = list(re.finditer(r"hasNextPage\s*==\s*false", programm))
+    if len(streng) != 2:
+        an(
+            max(programm.find("hasNextPage"), 0),
+            f"`hasNextPage == false` steht {len(streng)}-mal - je Verbindung einmal, streng.",
+        )
+    for lose in (re.compile(r"!="), re.compile(r"\bnot\b")):
+        for treffer in lose.finditer(programm):
+            an(treffer.start(), f"lose Pruefung {treffer.group(0)!r} - verglichen wird streng.")
+    return befunde
+
+
+def _reviewstand_befunde(bestand: Bestand) -> list[Befund]:
+    """Die Copilot-Lesung: Fangform, Query gleich Grenze, Zaehlung ueber Typ und Literal."""
+    inv = "reviewstand-verengt"
+    if REVIEWSTAND_PFAD not in bestand:
+        return [
+            Befund(
+                ort="Bestand",
+                invariante=inv,
+                text=f"{REVIEWSTAND_PFAD} fehlt - die Copilot-Lesung waere nicht pruefbar.",
+            )
+        ]
+    text = bestand[REVIEWSTAND_PFAD]
+    form = _fangeform(_abschnitt(text, REVIEWSTAND))
+    if form is None:
+        return [
+            befund(
+                REVIEWSTAND_PFAD,
+                _zeile(text, f"## `{REVIEWSTAND}`"),
+                inv,
+                f"{REVIEWSTAND}: keine Fangform - der Fehlerfall ginge ungefiltert in den Kontext.",
+            )
+        ]
+    basis = _zeile(text, form)
+    befunde = _fangform_befunde(REVIEWSTAND, REVIEWSTAND_PFAD, basis, form, inv)
+
+    def an(ausschnitt: str, satz: str) -> None:
+        zeile = _formzeile(form, basis, ausschnitt)
+        befunde.append(befund(REVIEWSTAND_PFAD, zeile, inv, f"{REVIEWSTAND}: {satz}"))
+
+    if form.count("gh api") != 1 or "gh api graphql" not in form:
+        an("gh api", "der Aufruf ist nicht genau ein `gh api graphql`.")
+    if form.count("-f ") != 1 or _QUERY_ANFANG not in form:
+        an("-f ", "die Query steht nicht als einziges Literal in einfachen Anfuehrungszeichen.")
+    if form.count("-F ") != 1 or "-F number=<MMM>" not in form:
+        an("-F ", "die Nummer geht nicht ausschliesslich als `-F number=<MMM>` hinein.")
+    for verboten in VERBOTENE_FORMEN:
+        if verboten in form:
+            an(verboten, f"verbotene Form {verboten!r} im Aufruf.")
+    beginn = form.find(_QUERY_ANFANG)
+    if beginn != -1:
+        beginn += len(_QUERY_ANFANG)
+        ende = form.find("'", beginn)
+        query = form[beginn:] if ende == -1 else form[beginn:ende]
+        befunde.extend(_query_befunde(text, form, basis, beginn, query))
+    programm = _jq_programm(form)
+    if programm is None:
+        an(_JQ_ANFANG, "kein `--jq`-Ausdruck - die Antwort erreichte den Kontext ungezaehlt.")
+    else:
+        befunde.extend(_reviewstand_jq(form, basis, programm))
+    return befunde
+
+
+def _copilot_ergebnis(bestand: Bestand) -> list[Befund]:
+    """Der Berichtsblock genau einmal umzaeunt; sein Ergebnis genau die fuenf festen Werte."""
+    inv = "copilot-ergebnis-geschlossen"
+    stellen = _definitionen(bestand, COPILOTBLOCK)
+    if not stellen:
+        return [
+            Befund(
+                ort="Bestand",
+                invariante=inv,
+                text=f"der Block {COPILOTBLOCK!r} ist nirgends umzaeunt definiert.",
+            )
+        ]
+    if len(stellen) > 1:
+        return [
+            befund(
+                datei,
+                nummer,
+                inv,
+                f"der Block {COPILOTBLOCK!r} ist {len(stellen)}-mal definiert - erwartet genau "
+                "einmal.",
+            )
+            for datei, nummer in stellen
+        ]
+    datei, nummer = stellen[0]
+    zeilen = _blockinhalt(bestand[datei], nummer).split("\n")
+    kopf = next(i for i, zeile in enumerate(zeilen) if zeile.strip() == COPILOTBLOCK)
+    ergebnis = [i for i, zeile in enumerate(zeilen) if zeile.startswith("**Ergebnis:**")]
+    if len(ergebnis) != 1:
+        return [
+            befund(
+                datei,
+                nummer,
+                inv,
+                f"der Block fuehrt {len(ergebnis)} Ergebnis-Zeilen - erwartet genau eine.",
+            )
+        ]
+    klammer = re.search(r"<([^>]*)>", zeilen[ergebnis[0]])
+    werte = [teil.strip() for teil in klammer.group(1).split("|")] if klammer else []
+    if sorted(werte) == sorted(COPILOT_ERGEBNISSE):
+        return []
+    return [
+        befund(
+            datei,
+            nummer + ergebnis[0] - kopf,
+            inv,
+            f"das Ergebnis fuehrt {werte}, erwartet genau {list(COPILOT_ERGEBNISSE)}.",
+        )
+    ]
+
+
+def _ausgangsstand(bestand: Bestand) -> list[Befund]:
+    """In Schritt 7 liegt die erste Lesung vor der ersten Anforderung - ueber Zeichenoffsets."""
+    inv = "ausgangsstand-vor-anforderung"
+    if SHIP_FEATURE not in bestand:
+        return [Befund(ort="Bestand", invariante=inv, text=f"{SHIP_FEATURE} fehlt.")]
+    text = bestand[SHIP_FEATURE]
+    beginn = text.find(SCHRITT_SIEBEN)
+    if beginn == -1:
+        return [befund(SHIP_FEATURE, 1, inv, f"{SCHRITT_SIEBEN!r} fehlt.")]
+    ende = text.find("\n## ", beginn + 1)
+    abschnitt = text[beginn:] if ende == -1 else text[beginn:ende]
+    lesung = abschnitt.find(f"`{REVIEWSTAND}`")
+    anforderung = abschnitt.find(f"`{ANFORDERN}`")
+    if lesung == -1 or anforderung == -1:
+        return [
+            befund(
+                SHIP_FEATURE,
+                zeile_an(text, beginn),
+                inv,
+                f"Schritt 7 nennt `{REVIEWSTAND}` oder `{ANFORDERN}` nicht.",
+            )
+        ]
+    if anforderung < lesung:
+        return [
+            befund(
+                SHIP_FEATURE,
+                zeile_an(text, beginn + anforderung),
+                inv,
+                f"`{ANFORDERN}` steht in Schritt 7 vor dem Ausgangsstand `{REVIEWSTAND}`.",
+            )
+        ]
+    return []
+
+
+def _copilot_warten(bestand: Bestand) -> list[Befund]:
+    """Die Phasentabelle genau einmal; Ankunft und Review mit endlicher Dauer und Abstand."""
+    inv = "copilot-warten-endlich"
+    tabellen = [
+        (datei, nummer)
+        for datei in sorted(bestand)
+        if _im_anweisungsraum(datei)
+        for nummer, zeile in enumerate(bestand[datei].split("\n"), start=1)
+        if zeile.startswith(PHASENKOPF)
+    ]
+    if not tabellen:
+        return [Befund(ort="Bestand", invariante=inv, text="die Phasentabelle fehlt.")]
+    if len(tabellen) > 1:
+        return [
+            befund(datei, nummer, inv, f"die Phasentabelle steht {len(tabellen)}-mal.")
+            for datei, nummer in tabellen
+        ]
+    datei, kopf = tabellen[0]
+    zeilen = bestand[datei].split("\n")
+    reihen: dict[str, tuple[int, list[str]]] = {}
+    for nummer in range(kopf + 2, len(zeilen) + 1):
+        zeile = zeilen[nummer - 1]
+        if not zeile.startswith("|"):
+            break
+        zellen = [zelle.strip() for zelle in zeile.split("|")[1:-1]]
+        if zellen:
+            reihen[zellen[0]] = (nummer, zellen)
+    befunde: list[Befund] = []
+    for phase in PHASEN:
+        if phase not in reihen:
+            befunde.append(befund(datei, kopf, inv, f"die Phase {phase!r} fehlt in der Tabelle."))
+            continue
+        nummer, zellen = reihen[phase]
+        if len(zellen) < 3 or not all(_DAUER.search(zelle) for zelle in zellen[1:3]):
+            befunde.append(
+                befund(
+                    datei,
+                    nummer,
+                    inv,
+                    f"die Phase {phase!r} traegt keine endliche Dauer und keinen endlichen "
+                    f"Leseabstand: {zellen[1:]}.",
+                )
+            )
+    return befunde
+
+
 def pruefe(bestand: Bestand) -> list[Befund]:
     """Alle Aussagen des Wartepunkts ueber einem Bestand."""
     return (
@@ -793,6 +1231,10 @@ def pruefe(bestand: Bestand) -> list[Befund]:
         + _befundbefehle(bestand)
         + _schreibwege(bestand)
         + _berichtbloecke(bestand)
+        + _reviewstand_befunde(bestand)
+        + _copilot_ergebnis(bestand)
+        + _ausgangsstand(bestand)
+        + _copilot_warten(bestand)
     )
 
 
@@ -808,7 +1250,7 @@ def test_der_bestand_wartet_blockierend_und_endlich() -> None:
 
 def _programm(ident: str) -> str:
     """Der `--jq`-Ausdruck der Operation - gelesen aus der Datei, nie im Test nachgebaut."""
-    pfad = BEFUND_PFADE[ident]
+    pfad = LESE_PFADE[ident]
     form = _fangeform(_abschnitt(Bestand.aus_arbeitsbaum()[pfad], ident))
     assert form is not None, f"{pfad}: keine Fangform gefunden."
     programm = _jq_programm(form)
@@ -1062,3 +1504,118 @@ def test_die_verengung_wird_je_seite_angewandt() -> None:
 
     assert [befund["number"] for befund in erste] == [1, 2]
     assert [befund["number"] for befunde in (erste, zweite) for befund in befunde] == [1, 2, 3]
+
+
+# --- Die Copilot-Lesung: das `--jq`-Literal von `pr-reviewstand-lesen` gegen Fixtures ----------
+
+_COPILOT = {"__typename": "Bot", "login": COPILOT_LOGIN}
+_NULLLESUNG = {"anfragen": 0, "reviews": 0, "vollstaendig": True}
+
+
+def _reviewstand_dokument(
+    angefordert: list[object],
+    autoren: list[object],
+    *,
+    weitere_anfragen: object = False,
+    weitere_reviews: object = False,
+) -> dict:
+    """Eine Antwort in der Form der am 2026-12-17 gemessenen Abfrage."""
+    return {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": weitere_anfragen},
+                        "nodes": [{"requestedReviewer": wer} for wer in angefordert],
+                    },
+                    "reviews": {
+                        "pageInfo": {"hasNextPage": weitere_reviews},
+                        "nodes": [{"author": wer} for wer in autoren],
+                    },
+                }
+            }
+        }
+    }
+
+
+def _reviewstand_ausgabe(dokument: object) -> dict[str, object]:
+    ausgabe = _ausfuehren(_programm(REVIEWSTAND), dokument)
+    assert len(ausgabe) == 1, f"erwartet genau eine Zeile, erhalten {ausgabe}"
+    return ausgabe[0]
+
+
+def test_die_form_von_695_ergibt_angekommen_und_vorliegend() -> None:
+    """Ein Ereignis und ein Review von Copilot, daneben ein Mensch: eins, eins, vollstaendig."""
+    mensch = {"__typename": "User", "login": "TheRealKoller"}
+
+    lesung = _reviewstand_ausgabe(_reviewstand_dokument([_COPILOT], [mensch, _COPILOT]))
+
+    assert lesung == {"anfragen": 1, "reviews": 1, "vollstaendig": True}
+    assert type(lesung["anfragen"]) is int
+    assert type(lesung["reviews"]) is int
+    assert type(lesung["vollstaendig"]) is bool
+
+
+def test_leere_listen_ergeben_eine_gueltige_nulllesung() -> None:
+    """Die Form von #619: weder Ereignis noch Review - eine gueltige Null, kein Lesefehler."""
+    assert _reviewstand_ausgabe(_reviewstand_dokument([], [])) == _NULLLESUNG
+
+
+def test_nur_ein_bot_mit_dem_literal_zaehlt() -> None:
+    """Gleicher Name als Nutzer oder Team, fremde Bot-Schreibweisen und leere Knoten zaehlen nicht."""
+    fremde: list[object] = [
+        {"__typename": "User", "login": COPILOT_LOGIN},
+        {"__typename": "Team", "login": COPILOT_LOGIN},
+        {"__typename": "Bot", "login": "Copilot"},
+        {"__typename": "Bot", "login": f"{COPILOT_LOGIN}[bot]"},
+        None,
+        {},
+    ]
+
+    assert _reviewstand_ausgabe(_reviewstand_dokument(fremde, fremde)) == _NULLLESUNG
+
+
+def test_zwei_copilot_ereignisse_zaehlen_zwei() -> None:
+    """Ein wieder geoeffneter Pull Request traegt die fruehere Runde mit - gezaehlt wird alles."""
+    lesung = _reviewstand_ausgabe(_reviewstand_dokument([_COPILOT, _COPILOT], [_COPILOT]))
+
+    assert lesung == {"anfragen": 2, "reviews": 1, "vollstaendig": True}
+
+
+_FEHLT = object()
+
+
+@pytest.mark.parametrize("verbindung", ["timelineItems", "reviews"])
+@pytest.mark.parametrize("weiter", [True, None, _FEHLT], ids=["true", "null", "fehlt"])
+def test_eine_offene_oder_unbelegte_seite_ist_nie_vollstaendig(
+    verbindung: str, weiter: object
+) -> None:
+    """`hasNextPage` wird streng mit `false` verglichen: `true`, `null` und Fehlen sind unvollstaendig."""
+    dokument = _reviewstand_dokument([_COPILOT], [_COPILOT])
+    seite = dokument["data"]["repository"]["pullRequest"][verbindung]["pageInfo"]
+    if weiter is _FEHLT:
+        del seite["hasNextPage"]
+    else:
+        seite["hasNextPage"] = weiter
+
+    assert _reviewstand_ausgabe(dokument)["vollstaendig"] is False
+
+
+@pytest.mark.parametrize(
+    "dokument",
+    [{"data": {"repository": {"pullRequest": None}}}, {"data": None}],
+    ids=["pullRequest-null", "data-null"],
+)
+def test_ein_unvollstaendiges_dokument_ergibt_nie_eine_nulllesung(dokument: object) -> None:
+    """Ohne Pull Request scheitert das `--jq`, statt Nullen auszugeben - die Fangform faengt das."""
+    ergebnis = subprocess.run(
+        ["jq", "-r", _programm(REVIEWSTAND)],
+        input=json.dumps(dokument),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert ergebnis.returncode != 0
+    zeilen = [zeile for zeile in ergebnis.stdout.split("\n") if zeile.strip()]
+    assert all(json.loads(zeile) != _NULLLESUNG for zeile in zeilen)
