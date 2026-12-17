@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.59.0](https://github.com/TheRealKoller/photosort/compare/v0.58.0...v0.59.0) (2026-12-17)
+
+
+### Features
+
+* **album-entwurf:** Tag abschließen ohne Scrollen (Spec 0688) ([#690](https://github.com/TheRealKoller/photosort/issues/690)) ([e168c86](https://github.com/TheRealKoller/photosort/commit/e168c864bdfcd89e73113e1da966e0664f31f9ef))
+* **claude:** Lokale Docker-Läufe von Agenten im eigenen Arbeitsbaum (Spec 0686) ([#694](https://github.com/TheRealKoller/photosort/issues/694)) ([0c0efc4](https://github.com/TheRealKoller/photosort/commit/0c0efc4e5761d208f7ffdad2f3e4ee22afd46d79))
+* **personen:** beliebig viele Personen benennen und fürs Album markieren (Spec 0689) ([#695](https://github.com/TheRealKoller/photosort/issues/695)) ([bc4af0f](https://github.com/TheRealKoller/photosort/commit/bc4af0fdd6f3c7d6d5be7ff217acf09fc45b7ac2))
+* **personen:** beliebig viele Personen benennen und fürs Album markieren (Spec 0689) ([#695](https://github.com/TheRealKoller/photosort/issues/695)) ([5797e83](https://github.com/TheRealKoller/photosort/commit/5797e832e3f73ef8ef077f7703b3dcd5423efb82))
+* **sicherung:** tägliche automatische, geprüfte Sicherung der Datenbank (Spec 0685) ([#692](https://github.com/TheRealKoller/photosort/issues/692)) ([8ebf4c2](https://github.com/TheRealKoller/photosort/commit/8ebf4c2556abec3c9179cc1f99fec0b37c0ec639))
+
+
+### Bug Fixes
+
+* **claude:** Copilot-Review an Anforderungsereignis statt reviewRequests erkennen (Spec 0366) ([#696](https://github.com/TheRealKoller/photosort/issues/696)) ([2f8eb39](https://github.com/TheRealKoller/photosort/commit/2f8eb39d82b1902f53c7074afbd78131a5048bc4))
+* **fotodetail:** Direktlink findet Fotos jenseits der ersten 60 (Spec 0614) ([#693](https://github.com/TheRealKoller/photosort/issues/693)) ([27962f8](https://github.com/TheRealKoller/photosort/commit/27962f8b590cce50ba3b959ac25a9e742512c879))
+* **frontend:** Dependabot-Alerts zu vite, glob, minimatch und semver beheben ([#700](https://github.com/TheRealKoller/photosort/issues/700)) ([f71b599](https://github.com/TheRealKoller/photosort/commit/f71b5999af5cbb3293b11ffbeddb5562ea43c00e))
+
 ## [0.58.0](https://github.com/TheRealKoller/photosort/compare/v0.57.0...v0.58.0) (2026-12-13)
 
 
