@@ -1,6 +1,6 @@
 # 0366 - Copilot-Review: Ankunft und Vorliegen verlässlich erkennen
 
-**Status:** Accepted
+**Status:** Implemented ([PR #696](https://github.com/TheRealKoller/photosort/pull/696))
 **Erstellt:** 2026-12-17
 **Bezug:** [Issue #366](https://github.com/TheRealKoller/photosort/issues/366), ADR [`0162`](../decisions/0162-copilot-review-ankunft-am-anforderungsereignis-erkennen.md)
 
